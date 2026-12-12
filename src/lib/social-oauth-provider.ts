@@ -22,6 +22,15 @@ export function oauthConfig(platform: string) {
   if (!Object.hasOwn(configs, platform)) throw new SocialProviderError("Browser authorization is unavailable for this provider. Use your own provider-issued token.", 422);
   return configs[platform as keyof typeof configs];
 }
+export function parseTikTokScopes(value: string): string[] {
+  if (value === "") return [];
+  if (value.length > 20000 || !/^[A-Za-z0-9._]+(?:,[A-Za-z0-9._]+)*$/.test(value))
+    throw new SocialProviderError("TikTok returned invalid permissions.", 502);
+  const scopes = value.split(",");
+  if (scopes.length > 100 || scopes.some(scope => scope.length > 200))
+    throw new SocialProviderError("TikTok returned invalid permissions.", 502);
+  return [...new Set(scopes)];
+}
 export function oauthCallbackUrl(platform: string) {
   const raw = process.env.APP_URL;
   if (!raw) throw new SocialProviderError("APP_URL must be configured for OAuth.", 503);
@@ -271,12 +280,24 @@ async function exchangeWithClient(platform: SocialPlatform, credentials: Custome
     ? linkedInOAuthRequest("token_exchange", config.token, init, deadline)
     : providerJson(config.token, init, deadline)));
   if (data.token_type && data.token_type.toLowerCase() !== "bearer") throw new SocialProviderError("Provider returned an unsupported token type.", 502);
+  if (platform === "x" && !("refresh" in grant) && !data.refresh_token) throw new SocialProviderError("X did not issue the requested offline refresh token. Reauthorize with offline.access.", 502);
   if (platform === "tiktok" && (!data.open_id || !data.refresh_token)) throw new SocialProviderError("TikTok omitted its required account identity or rotating refresh token.", 502);
   if (platform === "tiktok" && credentials.accountId && data.open_id && data.open_id !== credentials.accountId) throw new SocialProviderError("Renewed token identity did not match.", 422);
   const refreshSeconds = data.refresh_expires_in ?? data.refresh_token_expires_in;
+  let tiktokScopes: string[] | undefined;
+  if (platform === "tiktok" && credentials.oauthMode === "managed" && data.scope !== undefined) {
+    try { tiktokScopes = parseTikTokScopes(data.scope); }
+    catch (error) {
+      if (!("refresh" in grant) || !(error instanceof SocialProviderError)) throw error;
+      // The refresh token has already rotated; retain it while treating malformed grants as unknown.
+    }
+  }
   return customerCredentials.parse({ ...credentials, tokenKind: "oauth", accessToken: data.access_token, refreshToken: data.refresh_token || credentials.refreshToken,
     ...(platform === "tiktok" && data.open_id ? { accountId: data.open_id } : {}),
-    ...(data.scope !== undefined && credentials.oauthMode === "managed" && (platform === "linkedin" || !!data.scope) ? { grantedScopes: data.scope.split(/[,\s]+/).filter(Boolean) } : {}),
+    ...(credentials.oauthMode === "managed" && platform === "tiktok"
+      ? { grantedScopes: tiktokScopes }
+      : data.scope !== undefined && credentials.oauthMode === "managed" && (platform === "linkedin" || !!data.scope)
+        ? { grantedScopes: data.scope.split(/[,\s]+/).filter(Boolean) } : {}),
     expiresAt: new Date(Date.now() + data.expires_in * 1000).toISOString(), ...(refreshSeconds !== undefined
       ? { refreshExpiresAt: new Date(Date.now() + refreshSeconds * 1000).toISOString() }
       : data.refresh_token_expires_at !== undefined ? { refreshExpiresAt: new Date(data.refresh_token_expires_at * 1000).toISOString() } : {}) });

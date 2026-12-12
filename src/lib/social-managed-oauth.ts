@@ -8,7 +8,7 @@ import { customerCredentials, SocialProviderError, verifyCustomerConnection } fr
 import { assertBrandEntitlement } from "./entitlements";
 import { persistSocialConnection } from "./social-connect";
 import { managedSocialConfiguration } from "./social-managed-config";
-import { instagramAssignedAccounts, managedCredentials, managedScopes, ManagedSocialOAuthError, type AuthorizedSocialDestination } from "./social-managed-provider";
+import { instagramAssignedAccounts, managedCredentials, managedScopes, ManagedSocialOAuthError, verifyManagedTikTokIdentity, type AuthorizedSocialDestination } from "./social-managed-provider";
 import type { ManagedSocialSelection } from "./social-managed-types";
 import { WorkflowError } from "./post-policy";
 import { FacebookBusinessTokenError, facebookScopeForPage, inspectFacebookToken, inspectInstagramUnifiedToken, inspectLinkedInToken, inspectThreadsToken, LinkedInOAuthRequestError } from "./social-oauth-provider";
@@ -148,17 +148,30 @@ export async function selectManagedDestination(input: z.infer<typeof managedSele
     if (token.expires_at) credentials.expiresAt = new Date(token.expires_at * 1000).toISOString();
   }
   const publicPosting = managedSocialConfiguration().publicPosting.includes(platform);
+  let tiktokUploadOnly = false;
   if (platform === "youtube") {
     if (!input.privacyLevel || !["private", "unlisted", "public"].includes(input.privacyLevel) || typeof input.madeForKids !== "boolean") throw new ManagedSocialOAuthError("INVALID_REQUEST");
     if (!publicPosting && input.privacyLevel !== "private") throw new ManagedSocialOAuthError("APPROVAL_REQUIRED", 403);
     credentials.privacyLevel = input.privacyLevel; credentials.madeForKids = input.madeForKids;
   }
   if (platform === "tiktok") {
-    if (!input.privacyLevel || !destination.privacyLevels?.includes(input.privacyLevel) || typeof input.aiGenerated !== "boolean") throw new ManagedSocialOAuthError("INVALID_REQUEST");
-    if (!publicPosting && input.privacyLevel !== "SELF_ONLY") throw new ManagedSocialOAuthError("APPROVAL_REQUIRED", 403);
-    credentials.privacyLevel = input.privacyLevel; credentials.aiGenerated = input.aiGenerated;
+    if (!credentials.grantedScopes?.includes("user.info.basic") ||
+      !credentials.grantedScopes.some(scope => scope === "video.publish" || scope === "video.upload") ||
+      payload.analyticsEnabled && !credentials.grantedScopes.includes("user.info.stats")) throw new ManagedSocialOAuthError("PERMISSION_MISSING", 403);
+    tiktokUploadOnly = !credentials.grantedScopes.includes("video.publish");
+    if (tiktokUploadOnly) {
+      if (input.privacyLevel !== undefined || input.aiGenerated !== undefined || credentials.accountId !== destination.id) throw new ManagedSocialOAuthError("INVALID_REQUEST");
+      delete credentials.privacyLevel;
+      delete credentials.aiGenerated;
+    } else {
+      if (!input.privacyLevel || !destination.privacyLevels?.includes(input.privacyLevel) || typeof input.aiGenerated !== "boolean") throw new ManagedSocialOAuthError("INVALID_REQUEST");
+      if (!publicPosting && input.privacyLevel !== "SELF_ONLY") throw new ManagedSocialOAuthError("APPROVAL_REQUIRED", 403);
+      credentials.privacyLevel = input.privacyLevel; credentials.aiGenerated = input.aiGenerated;
+    }
   }
-  const verified = await verifyCustomerConnection(platform, credentials);
+  const verified = tiktokUploadOnly
+    ? await verifyManagedTikTokIdentity(credentials).then(user => ({ id: user.open_id, name: user.display_name, handle: user.open_id, credentials: { ...credentials, accountId: user.open_id } }))
+    : await verifyCustomerConnection(platform, credentials);
   if (platform === "pinterest" || platform === "linkedin" && payload.organizations) {
     verified.handle = destination.handle;
     verified.name = destination.name;

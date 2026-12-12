@@ -1,16 +1,19 @@
 "use client";
 
 import { useAppLanguage } from "@/i18n/provider";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "./ToastProvider";
-import { MediaPreview, PostMedia } from "./PostMediaPicker";
+import { MediaPreview, PostMedia, PostMediaPicker } from "./PostMediaPicker";
+import { TikTokPostControls } from "./TikTokPostControls";
+import { tiktokCaption, type TikTokPostInput, type TikTokPostOptions } from "@/lib/tiktok-post-types";
 import { formatScheduleInput, scheduleToISO } from "@/lib/schedule-time";
 import { ScheduleFields } from "./ScheduleFields";
 import { MediaDraftRunner } from "./MediaDraftRunner";
 import { AutomaticMediaSettings, AutomaticMedia } from "./AutomaticMediaSettings";
 import { ImmediatePublishingProgress, type ImmediatePublishingJob } from "./ImmediatePublishingProgress";
 import {
+  Ban,
   CheckCircle2,
   Send,
   Copy,
@@ -21,6 +24,7 @@ import {
 
 interface PostRecord {
   id: number;
+  brandId: number;
   title: string;
   baseContent: string;
   contentType: string;
@@ -31,11 +35,14 @@ interface PostRecord {
   approvalNote: string | null;
   requiresApproval: boolean;
   media: PostMedia[];
-  variants: Record<string, { content: string; hashtags: string[] }>;
+  mediaIds: number[];
+  tiktokOptions: TikTokPostOptions | null;
+  variants: Record<string, { content: string; hashtags: string[]; cta: string; formatLabel: string; characterCount: number } | undefined>;
   timezone: string;
   automaticMedia: AutomaticMedia;
   automaticMediaStatus: string | null;
   mediaDraft: boolean;
+  publishingIssues: { id: number; platform: string; status: string; errorMessage: string | null }[];
 }
 
 const STATUS_BADGES: Record<string, string> = {
@@ -51,7 +58,39 @@ const STATUS_BADGES: Record<string, string> = {
   cancelled: "bg-slate-600/20 text-slate-400",
 };
 
-export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { posts: PostRecord[]; isTeamWorkspace: boolean; memberRole: string }) {
+function TikTokReviewEditor({ post, busy, onSave }: {
+  post: PostRecord; busy: boolean; onSave: (extra: Record<string, unknown>) => void;
+}) {
+  const { t } = useAppLanguage();
+  const [title, setTitle] = useState(post.title);
+  const [caption, setCaption] = useState(post.variants.tiktok?.content ?? post.baseContent);
+  const [mediaIds, setMediaIds] = useState(post.mediaIds);
+  const [assets, setAssets] = useState(post.media);
+  const [selection, setSelection] = useState<{ revision: string; options: TikTokPostInput }>();
+  const variant = { hashtags: [], cta: "", formatLabel: "Video", ...post.variants.tiktok, content: caption, characterCount: caption.length };
+  const mediaKey = JSON.stringify(mediaIds);
+  const revision = JSON.stringify([title, caption, mediaKey]);
+  const options = selection?.revision === revision ? selection.options : undefined;
+  return <div className="space-y-3">
+    {post.tiktokOptions && <p className="text-sm">{t("social.tiktok.savedCreator", { name: post.tiktokOptions.creatorNickname })}</p>}
+    <label className="block text-sm">{t("social.tiktok.title")}
+      <input className="elevated-card block w-full rounded-lg p-2" value={title} maxLength={300} onChange={event => { setTitle(event.target.value); setSelection(undefined); }} />
+    </label>
+    <label className="block text-sm">{t("social.tiktok.caption")}
+      <textarea className="elevated-card block w-full rounded-lg p-2" value={caption} maxLength={20000} onChange={event => { setCaption(event.target.value); setSelection(undefined); }} />
+    </label>
+    <PostMediaPicker selected={mediaIds} onChange={ids => { setMediaIds(ids); setSelection(undefined); }} onAssets={setAssets} />
+    <TikTokPostControls key={mediaKey} brandId={post.brandId} media={assets} mediaIds={mediaIds} title={title} caption={tiktokCaption(post.baseContent, variant)}
+      initial={post.tiktokOptions} revision={revision} onChange={options => setSelection(options ? { revision, options } : undefined)} />
+    <button type="button" disabled={busy || !title.trim() || !options} className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold disabled:opacity-50"
+      onClick={() => onSave({
+        title, variants: { ...post.variants, tiktok: variant }, mediaIds, automaticMedia: null, tiktokOptions: options,
+        status: post.status === "pending_approval" ? "pending_approval" : "draft",
+      })}>{t("social.tiktok.save")}</button>
+  </div>;
+}
+
+export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPostId = null }: { posts: PostRecord[]; isTeamWorkspace: boolean; memberRole: string; focusPostId?: number | null }) {
   const { t, formatDate, formatNumber } = useAppLanguage();
   const displayStatus = (value: string) => ["draft","pending_approval","waiting_media","media_failed","approved","scheduled","publishing","published","failed","cancelled","all","queued","processing","ready","deleting"].includes(value) ? t(`customer.status.${value}`) : value;
 
@@ -63,7 +102,7 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const [immediateJobs, setImmediateJobs] = useState<ImmediatePublishingJob[]>([]);
-  const [reviewId, setReviewId] = useState<number | null>(null);
+  const [reviewId, setReviewId] = useState<number | null>(focusPostId);
   const [dates, setDates] = useState<Record<number, string>>({});
   const [mediaSettings, setMediaSettings] = useState<Record<number, AutomaticMedia>>({});
 
@@ -75,6 +114,11 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
       p.baseContent.toLowerCase().includes(query.toLowerCase());
     return matchesStatus && matchesQuery;
   });
+
+  useEffect(() => {
+    if (!focusPostId) return;
+    document.getElementById(`post-${focusPostId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [focusPostId]);
 
   const runPostAction = async (
     postId: number,
@@ -90,11 +134,11 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
       });
       const data = await res.json();
       if (!res.ok) {
-        toast(t("customer.text.564"), data.error || t("customer.text.565"), "error");
+        toast(t("customer.text.564"), data.code === "TIKTOK_OPTIONS" ? t("social.tiktok.reviewRequired") : data.error || t("customer.text.565"), "error");
         return;
       }
       const immediate = extra?.status === "published" && data.publishing;
-      if (immediate) setImmediateJobs(current => [...current, ...data.publishing.filter((job: ImmediatePublishingJob) => ["queued", "processing"].includes(job.status))]);
+      if (immediate) setImmediateJobs(current => [...current, ...data.publishing.filter((job: ImmediatePublishingJob) => ["queued", "processing", "blocked", "failed", "uncertain"].includes(job.status))]);
       const issue = immediate && data.publishing.find((job: { status: string }) => ["failed", "blocked", "uncertain"].includes(job.status));
       toast(t("customer.text.566"), data.post?.status === "pending_approval" ? (isTeamWorkspace ? t("customer.text.567") : t("customer.text.568")) : immediate ? (issue ? `${t("customer.publish.problem")} ${issue.errorMessage || ""}` : data.post?.status === "published" ? t("customer.publish.confirmed") : t("customer.publish.pending")) : data.post?.status === "scheduled" ? t("customer.text.569") : t("customer.text.570"), issue ? "error" : undefined);
       router.refresh();
@@ -158,6 +202,7 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
           filtered.map((post) => (
             <div
               key={post.id}
+              id={`post-${post.id}`}
               className="surface-card flex flex-col justify-between gap-4 rounded-3xl p-5 lg:flex-row lg:items-center"
             >
               <div className="min-w-0 flex-1">
@@ -191,10 +236,17 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
                 <p className="mt-2 text-xs text-[var(--text-muted)]">{post.requiresApproval ? (isTeamWorkspace ? t("customer.text.578") : t("customer.text.579")) : t("customer.text.460")} · {formatNumber(post.media.length)} {t("customer.text.581")}</p>
                 {post.automaticMedia && <p className="mt-2 text-xs text-violet-300">{t("customer.text.582")}{" "} {displayStatus(post.automaticMedia.kind)}: {post.automaticMediaStatus ? displayStatus(post.automaticMediaStatus) : t("customer.text.583")}</p>}
                 {post.status === "media_failed" && <p role="alert" className="mt-2 text-xs text-rose-400">{post.approvalNote || t("customer.text.584")}</p>}
+                {post.publishingIssues.length > 0 && <div role="alert" className="mt-3 space-y-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                  <strong>{t("customer.postPublishingIssue")}</strong>
+                  {post.publishingIssues.map(issue => <p key={issue.id}>
+                    <span className="font-bold">{issue.platform.toUpperCase()} · {displayStatus(issue.status)}:</span>{" "}
+                    {issue.errorMessage || t("customer.status.failed")}
+                  </p>)}
+                </div>}
                 {post.status === "waiting_media" && post.mediaDraft && <MediaDraftRunner postId={post.id} disabled={memberRole === "viewer"} />}
                 <button onClick={() => setReviewId(reviewId === post.id ? null : post.id)} className="mt-2 text-xs font-bold text-cyan-400">{reviewId === post.id ? t("customer.text.585") : t("customer.text.586")}</button>
                 {reviewId === post.id && <div className="mt-4 space-y-3">
-                  {Object.entries(post.variants).map(([platform, variant]) => <div key={platform} className="elevated-card rounded-xl p-3"><strong>{platform.toUpperCase()}</strong><p className="mt-2 whitespace-pre-wrap text-sm">{variant.content}</p><p className="text-xs text-cyan-400">{variant.hashtags.join(" ")}</p></div>)}
+                  {Object.entries(post.variants).map(([platform, variant]) => variant && <div key={platform} className="elevated-card rounded-xl p-3"><strong>{platform.toUpperCase()}</strong><p className="mt-2 whitespace-pre-wrap text-sm">{variant.content}</p><p className="text-xs text-cyan-400">{variant.hashtags.join(" ")}</p></div>)}
                   {Object.keys(post.variants).length === 0 && <p className="whitespace-pre-wrap text-sm">{post.baseContent}</p>}
                   {post.media.map(asset => <MediaPreview key={asset.id} asset={asset} />)}
                   {!["published", "publishing"].includes(post.status) && <>
@@ -203,13 +255,15 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
                         <option value="automatic">{t("customer.text.460")}</option><option value="review">{isTeamWorkspace ? t("customer.text.590") : t("customer.text.462")}</option>
                       </select>
                     </label>}
-                    <AutomaticMediaSettings value={Object.hasOwn(mediaSettings, post.id) ? mediaSettings[post.id] : post.automaticMedia} onChange={value => setMediaSettings({ ...mediaSettings, [post.id]: value })} />
-                    <button disabled={busyId === post.id} onClick={() => runPostAction(post.id, "update", { automaticMedia: Object.hasOwn(mediaSettings, post.id) ? mediaSettings[post.id] : post.automaticMedia })} className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white">{t("customer.text.592")}</button>
+                    {post.platforms.includes("tiktok")
+                      ? memberRole !== "viewer" && post.status !== "waiting_media" && <TikTokReviewEditor key={`${post.id}:${post.tiktokOptions?.consentedAt ?? ""}`} post={post} busy={busyId === post.id} onSave={extra => runPostAction(post.id, "update", extra)} />
+                      : <><AutomaticMediaSettings value={Object.hasOwn(mediaSettings, post.id) ? mediaSettings[post.id] : post.automaticMedia} onChange={value => setMediaSettings({ ...mediaSettings, [post.id]: value })} />
+                        <button disabled={busyId === post.id} onClick={() => runPostAction(post.id, "update", { automaticMedia: Object.hasOwn(mediaSettings, post.id) ? mediaSettings[post.id] : post.automaticMedia })} className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white">{t("customer.text.592")}</button></>}
                   </>}
                 </div>}
                 {!["published", "publishing"].includes(post.status) && <div className="mt-3 block text-xs">{t("customer.text.593")}{post.timezone})
                   <ScheduleFields value={dates[post.id] ?? (post.scheduledAt ? formatScheduleInput(new Date(post.scheduledAt), post.timezone) : "")} onChange={value => setDates({ ...dates, [post.id]: value })} />
-                  <button disabled={busyId === post.id} className="ml-2 font-bold text-cyan-400" onClick={() => {
+                  <button disabled={busyId === post.id || (post.platforms.includes("tiktok") && !post.tiktokOptions)} className="ml-2 font-bold text-cyan-400" onClick={() => {
                     try {
                       const chosen = dates[post.id] ?? (post.scheduledAt ? formatScheduleInput(new Date(post.scheduledAt), post.timezone) : "");
                       const scheduledAt = post.scheduledAt && chosen === formatScheduleInput(new Date(post.scheduledAt), post.timezone) ? post.scheduledAt : scheduleToISO(chosen, post.timezone);
@@ -224,7 +278,7 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
                 {post.status === "pending_approval" && reviewId === post.id && canReview && (
                   <button
                     type="button"
-                    disabled={busyId === post.id}
+                    disabled={busyId === post.id || (post.platforms.includes("tiktok") && !post.tiktokOptions)}
                     onClick={() => runPostAction(post.id, "update", { status: "approved" })}
                     className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30"
                   >
@@ -232,15 +286,18 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole }: { pos
                   </button>
                 )}
 
-                {!["published", "publishing", "pending_approval", "waiting_media", "media_failed"].includes(post.status) && (
-                  <button
-                    type="button"
-                    disabled={busyId === post.id}
-                    onClick={() => runPostAction(post.id, "update", { status: "published" })}
-                    className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/20 px-3 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/30"
-                  >
-                    <Send className="h-3.5 w-3.5" /> {t("customer.text.478")}
-                  </button>
+                {!["published", "publishing"].includes(post.status) && (
+                  <span title={post.platforms.includes("tiktok") && !post.tiktokOptions ? t("social.tiktok.reviewRequired") : undefined}>
+                    <button
+                      type="button"
+                      disabled={busyId === post.id || (post.platforms.includes("tiktok") && !post.tiktokOptions)}
+                      aria-label={post.platforms.includes("tiktok") && !post.tiktokOptions ? `${t("customer.text.478")}: ${t("social.tiktok.reviewRequired")}` : undefined}
+                      onClick={() => runPostAction(post.id, "update", { status: "published" })}
+                      className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/20 px-3 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/30"
+                    >
+                      {post.platforms.includes("tiktok") && !post.tiktokOptions ? <Ban className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />} {t("customer.text.478")}
+                    </button>
+                  </span>
                 )}
                 {post.status === "media_failed" && post.mediaDraft && <button disabled={busyId === post.id} onClick={() => runPostAction(post.id, "update", { status: "draft", automaticMedia: null })} className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white">{t("customer.mediaDraft.keepText")}</button>}
                 {post.status === "media_failed" && !post.mediaDraft && post.automaticMediaStatus === "failed" && <button disabled={busyId === post.id} onClick={() => runPostAction(post.id, "update", { retryMedia: true })} className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white">{t("customer.text.602")}</button>}

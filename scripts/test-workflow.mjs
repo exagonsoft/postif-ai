@@ -16,14 +16,12 @@ const { detectMedia } = await import("../src/lib/media-storage.ts");
 const now = new Date("2026-11-15T12:00:00Z");
 const base = { requested: "scheduled", requiresApproval: true, approved: false, contentChanged: false, role: "owner", scheduledAt: new Date("2026-11-16T12:00:00Z"), now };
 test("scheduled review posts cannot bypass approval", () => assert.equal(resolvePostState(base).status, "pending_approval"));
-test("Publish Now starts eligible delivery without claiming confirmation", () => {
-  const state = resolvePostState({ ...base, requested: "published", requiresApproval: false });
-  assert.equal(state.status, "scheduled"); assert.equal(state.scheduledAt, now);
-});
-test("Publish Now cannot bypass review or leave an expired schedule", () => {
+test("Publish Now bypasses review policy for an explicit immediate action", () => {
   const state = resolvePostState({ ...base, requested: "published" });
-  assert.equal(state.status, "pending_approval");
-  assert.equal(state.scheduledAt, null);
+  assert.equal(state.status, "scheduled"); assert.equal(state.scheduledAt, now);
+  assert.equal(state.approved, false, "Immediate intent is not recorded as an approval");
+  const editor = resolvePostState({ ...base, requested: "published", role: "editor" });
+  assert.equal(editor.status, "scheduled");
 });
 test("approval schedules a pending post at its original time", () => {
   const state = resolvePostState({ ...base, previous: "pending_approval", requested: "approved" });
@@ -44,6 +42,7 @@ test("worker refuses pending, cancelled, and unapproved scheduled posts", () => 
   for (const status of ["draft", "pending_approval", "cancelled", "published"]) assert.equal(isPublishable({ status, requiresApproval: false, approvedAt: null }), false);
   assert.equal(isPublishable({ status: "scheduled", requiresApproval: true, approvedAt: null }), false);
   assert.equal(isPublishable({ status: "scheduled", requiresApproval: true, approvedAt: now }), true);
+  assert.equal(isPublishable({ status: "scheduled", requiresApproval: true, approvedAt: null, deliveryMode: "immediate" }), true);
 });
 test("timezone scheduling uses the selected zone, not the server zone", () => {
   assert.equal(scheduleToISO("2026-11-16T10:00", "America/Montevideo"), "2026-11-16T13:00:00.000Z");

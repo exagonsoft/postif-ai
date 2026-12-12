@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAppLanguage } from "@/i18n/provider";
+import { Ban } from "lucide-react";
 
 export type ImmediatePublishingJob = { id: number; platform: string; status: string; errorMessage: string | null };
 
@@ -27,7 +28,7 @@ export function ImmediatePublishingProgress({ job }: { job: ImmediatePublishingJ
         if (typeof data.status !== "string") throw new Error(t("customer.publish.checkFailed"));
         if (!active) return;
         setResult({ ...job, status: data.status, errorMessage: data.errorMessage || null });
-        if (["queued", "processing"].includes(data.status)) timer = setTimeout(() => void check(), 15000);
+        if (["queued", "processing"].includes(data.status)) timer = setTimeout(() => void check(), data.errorMessage === "social.tiktok.draftAwaiting" ? 60000 : 15000);
         else router.refresh();
       } catch (error) {
         if (active) setCheckError(error instanceof Error ? error.message : t("customer.publish.checkFailed"));
@@ -39,7 +40,8 @@ export function ImmediatePublishingProgress({ job }: { job: ImmediatePublishingJ
 
   return <div role={checkError || ["failed", "blocked", "uncertain"].includes(result.status) ? "alert" : "status"} className="rounded-xl bg-slate-800 p-3 text-xs">
     <strong>{result.platform.toUpperCase()}</strong>{" · "}{t(`customer.status.${result.status}`)}
-    {result.errorMessage && <p className="mt-1">{result.errorMessage}</p>}
+    {result.status === "blocked" && <span title={result.errorMessage || t("customer.status.blocked")} aria-label={result.errorMessage || t("customer.status.blocked")} className="ml-2 inline-flex align-middle"><Ban className="h-3.5 w-3.5" /></span>}
+    {result.errorMessage && <p className="mt-1">{result.errorMessage === "social.tiktok.draftAwaiting" ? t("social.tiktok.draftAwaiting") : result.errorMessage}</p>}
     {checkError && <p className="mt-1">{t("customer.publish.checkFailed")} {checkError}</p>}
     {["queued", "processing"].includes(result.status) && <p className="mt-1">{t("customer.publish.pending")}</p>}
   </div>;

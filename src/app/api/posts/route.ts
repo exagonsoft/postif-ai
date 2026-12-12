@@ -4,6 +4,7 @@ import { posts, publishingJobs } from "@/db/schema";
 import { and, eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { savePost, studioMediaKey } from "@/lib/post-workflow";
+import { TikTokOptionsError } from "@/lib/tiktok-post-options";
 import { WorkflowError } from "@/lib/post-policy";
 import { cancelQueuedMedia, refreshPendingMedia } from "@/lib/media-generation";
 import { assertBrandEntitlement, releasePublishingReservation, retainPublishedUsage } from "@/lib/entitlements";
@@ -88,7 +89,7 @@ export async function POST(req: Request) {
                     title: `${post.title} (Copy)`, brandId: post.brandId, topic: post.topic, baseContent: post.baseContent,
                     contentType: post.contentType, tone: post.tone, platforms: post.platforms, variants: post.variants,
                     mediaIds: post.automaticMedia ? post.mediaIds.filter(id => id !== post.automaticMediaId) : post.mediaIds,
-                    automaticMedia: post.automaticMedia, notifyOnPublish: post.notifyOnPublish, status: "draft",
+                    automaticMedia: post.automaticMedia, mediaLanguage: post.mediaLanguage, notifyOnPublish: post.notifyOnPublish, status: "draft",
                 }) });
         if (body.action === "delete") {
             await db.transaction(async (tx) => {
@@ -106,6 +107,8 @@ export async function POST(req: Request) {
         throw new WorkflowError("Invalid post action.");
     }
     catch (error) {
+        if (error instanceof TikTokOptionsError)
+            return NextResponse.json({ error: error.message, code: "TIKTOK_OPTIONS" }, { status: error.status });
         if (error instanceof WorkflowError)
             return NextResponse.json({ error: error.message }, { status: error.status });
         console.error("Post operation failed");

@@ -1,10 +1,14 @@
 import { z } from "zod";
 import type { MediaAssetsDocument, PostsDocument } from "@/db/schema";
-import { readMedia } from "./media-storage";
+import { MediaStorageError, readMedia } from "./media-storage";
 import { publishingMediaUrl } from "./publishing-media";
 import { SOCIAL_PLATFORM_SPECS, type SocialPlatform } from "./social-adapters";
 import { workerFetch as fetch } from "./worker-network";
 import { managedSocialAvailability, managedSocialConfiguration } from "./social-managed-config";
+import { prepareTikTokMedia, tiktokMediaUrl, TIKTOK_MAX_PHOTO_BYTES } from "./tiktok-media";
+import { tiktokVideoDuration } from "./tiktok-video-duration";
+import { hasCurrentTikTokConsent, queryTikTokCreatorInfo, TikTokCreatorInfoError, validTikTokChoices } from "./tiktok-post-options";
+import { tiktokCaption, tiktokMediaKind } from "./tiktok-post-types";
 
 const identifier = z.string().regex(/^[A-Za-z0-9:_-]{1,250}$/);
 export const customerCredentials = z.object({
@@ -30,17 +34,18 @@ export const customerCredentials = z.object({
 }).strict();
 export type CustomerCredentials = z.infer<typeof customerCredentials>;
 export const providerState = z.object({
-  stage: z.enum(["sending", "container", "instagram-carousel", "x-media", "linkedin-video", "linkedin-member-video", "tiktok-upload", "youtube-upload", "youtube-processing"]),
+  stage: z.enum(["sending", "container", "instagram-carousel", "x-media", "linkedin-video", "linkedin-member-video", "tiktok-upload", "tiktok-pull", "tiktok-inbox", "youtube-upload", "youtube-processing"]),
   id: z.string().optional(),
   children: z.array(z.string().min(1)).max(10).optional(),
   mediaIds: z.array(z.number().int().positive()).max(10).optional(),
   pending: z.boolean().optional(),
+  inboxDelivered: z.boolean().optional(),
   uploadUrl: z.string().url().optional(),
   size: z.number().int().positive().optional(),
   createdAt: z.number(),
 });
 export type ProviderState = z.infer<typeof providerState>;
-export type ProviderResult = { status: "completed"; id: string } | { status: "processing"; state: ProviderState };
+export type ProviderResult = { status: "completed"; id: string | null } | { status: "processing"; state: ProviderState };
 type Checkpoint = (state: ProviderState) => Promise<void>;
 const idResponse = z.object({ id: z.string().min(1) });
 const graphVersion = (credentials: CustomerCredentials) => {
@@ -54,7 +59,7 @@ const linkedInHeaders = (credentials: CustomerCredentials) => {
   return { "Linkedin-Version": version, "X-Restli-Protocol-Version": "2.0.0" };
 };
 export class SocialProviderError extends Error {
-  constructor(message: string, public status = 400, public uncertain = false) { super(message); }
+  constructor(message: string, public status = 400, public uncertain = false, public terminal = false) { super(message); }
 }
 
 async function request(url: string, credentials: CustomerCredentials, init: RequestInit = {}) {
@@ -73,10 +78,41 @@ async function json<T>(url: string, credentials: CustomerCredentials, schema: z.
   catch { throw new SocialProviderError("Provider returned an unexpected response. Check the provider before retrying.", 502, !!body); }
 }
 async function tiktok<T>(path: string, credentials: CustomerCredentials, schema: z.ZodType<T>, body: object = {}) {
-  const result = await json(`https://open.tiktokapis.com/v2/${path}/`, credentials, z.object({ error: z.object({ code: z.string() }), data: z.unknown().optional() }), body);
-  if (result.error.code !== "ok") throw new SocialProviderError(`TikTok rejected the request (${/^[a-z_]+$/.test(result.error.code) ? result.error.code : "provider_error"}).`);
+  const initiating = path.endsWith("/init");
+  let response: Response;
+  try {
+    response = await fetch(`https://open.tiktokapis.com/v2/${path}/`, {
+      method: "POST", headers: { Authorization: `Bearer ${credentials.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(120000),
+    });
+  } catch {
+    throw new SocialProviderError("TikTok request was interrupted. Check TikTok before retrying.", 503, initiating);
+  }
+  let result: { error: { code: string }; data?: unknown };
+  try {
+    const raw = await response.text();
+    const parsed: unknown = JSON.parse(raw, (_key, value: unknown, ...extra: unknown[]) => {
+      if (typeof value !== "number" || Number.isSafeInteger(value) || !Number.isInteger(value)) return value;
+      const context = extra[0];
+      if (typeof context !== "object" || context === null || !("source" in context) || typeof context.source !== "string" || !/^-?\d+$/.test(context.source)) {
+        throw new Error("Cannot safely represent TikTok numeric identifier.");
+      }
+      return context.source;
+    });
+    result = z.object({ error: z.object({ code: z.string() }), data: z.unknown().optional() }).parse(parsed);
+  } catch {
+    const status = response.ok ? 502 : response.status;
+    throw new SocialProviderError(`TikTok returned an unexpected response (HTTP ${response.status}). Check the provider before retrying.`, status, initiating && (response.ok || response.status >= 500));
+  }
+  if (!response.ok || result.error.code !== "ok") {
+    const code = /^[a-z_]+$/.test(result.error.code) ? result.error.code : "provider_error";
+    const status = ["rate_limit_exceeded", "spam_risk_too_many_posts", "spam_risk_too_many_pending_share", "reached_active_user_cap"].includes(code) ? 429
+      : ["access_token_invalid", "scope_not_authorized"].includes(code) ? 401
+        : response.status >= 500 ? response.status : 400;
+    throw new SocialProviderError(`TikTok rejected the request (${code}). Check provider access, media URL verification and account limits.`, status, initiating && response.status >= 500);
+  }
   try { return schema.parse(result.data); }
-  catch { throw new SocialProviderError("TikTok returned an unexpected response.", 502, true); }
+  catch { throw new SocialProviderError("TikTok returned an unexpected response.", 502, initiating); }
 }
 function target(credentials: CustomerCredentials) {
   if (!credentials.accountId) throw new SocialProviderError("A verified provider account is required.");
@@ -171,8 +207,13 @@ export async function verifyCustomerConnection(platform: SocialPlatform, input: 
       break;
     }
     case "tiktok": {
-      if (typeof credentials.aiGenerated !== "boolean") throw new SocialProviderError("Declare whether your uploaded TikTok videos contain AI-generated media.");
+      const uploadOnly = credentials.oauthMode === "managed" && credentials.grantedScopes?.includes("video.upload") && !credentials.grantedScopes.includes("video.publish");
+      if (!uploadOnly && typeof credentials.aiGenerated !== "boolean") throw new SocialProviderError("Declare whether your uploaded TikTok videos contain AI-generated media.");
       const me = await json("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name", credentials, z.object({ data: z.object({ user: z.object({ open_id: z.string(), display_name: z.string() }) }), error: z.object({ code: z.literal("ok") }) }));
+      if (uploadOnly) {
+        identity = { id: me.data.user.open_id, name: me.data.user.display_name, handle: me.data.user.open_id };
+        break;
+      }
       const creator = await tiktok("post/publish/creator_info/query", credentials, z.object({ privacy_level_options: z.array(z.string()), creator_username: z.string() }));
       if (!credentials.privacyLevel || !creator.privacy_level_options.includes(credentials.privacyLevel)) throw new SocialProviderError(`Choose an allowed TikTok privacy setting: ${creator.privacy_level_options.join(", ")}.`);
       identity = { id: me.data.user.open_id, name: me.data.user.display_name, handle: creator.creator_username };
@@ -193,8 +234,15 @@ async function mediaBytes(asset: MediaAssetsDocument) {
   if (asset.generationStatus !== "ready" || !asset.storageKey || !asset.mimeType) throw new SocialProviderError("Only completed, stored media may be published.");
   return readMedia(asset);
 }
+async function tiktokMediaBytes(asset: MediaAssetsDocument) {
+  try { return await mediaBytes(asset); }
+  catch (error) {
+    if (error instanceof MediaStorageError) throw new SocialProviderError("TikTok media is unavailable. Check storage before retrying.", error.status);
+    throw error;
+  }
+}
 const processing = (state: ProviderState): ProviderResult => ({ status: "processing", state });
-const completed = (id: string): ProviderResult => ({ status: "completed", id });
+const completed = (id: string | null): ProviderResult => ({ status: "completed", id });
 const instagramBase = (credentials: CustomerCredentials) => `https://${credentials.instagramLogin === "unified" ? "graph.facebook.com" : "graph.instagram.com"}/${graphVersion(credentials)}`;
 async function assertThreadsPublishingQuota(credentials: CustomerCredentials) {
   const quota = await json(`https://graph.threads.com/v1.0/${target(credentials)}/threads_publishing_limit?fields=quota_usage,config`,
@@ -264,7 +312,76 @@ async function sendLinkedInMember(post: PostsDocument, text: string, credentials
   return completed(id);
 }
 
-export async function publishToCustomerAccount(platform: SocialPlatform, credentials: CustomerCredentials, post: PostsDocument, media: MediaAssetsDocument[], checkpoint: Checkpoint, savedState?: ProviderState): Promise<ProviderResult> {
+async function publishTikTok(credentials: CustomerCredentials, post: PostsDocument, text: string, media: MediaAssetsDocument[], checkpoint: Checkpoint, account?: { id: number }): Promise<ProviderResult> {
+  if (!account || !credentials.accountId || !hasCurrentTikTokConsent(post, { id: account.id, externalAccountId: credentials.accountId }, media) || !post.tiktokOptions) {
+    throw new SocialProviderError("Review and confirm this TikTok post for the selected account before publishing.");
+  }
+  const options = post.tiktokOptions;
+  const scope = options.mode === "direct" ? "video.publish" : "video.upload";
+  if (!credentials.grantedScopes?.includes(scope)) throw new SocialProviderError(`Reconnect TikTok and grant ${scope} before using this publishing mode.`, 401);
+  if (credentials.oauthMode === "managed") {
+    if (managedSocialAvailability().find(item => item.platform === "tiktok")?.status !== "available") throw new SocialProviderError("Managed TikTok publishing is not enabled.", 403);
+    if (options.mode === "direct" && options.privacyLevel !== "SELF_ONLY" && !managedSocialConfiguration().publicPosting.includes("tiktok")) {
+      throw new SocialProviderError("TikTok public posting requires provider audit approval.", 403);
+    }
+  }
+  const kind = tiktokMediaKind(media);
+  if (!kind) throw new SocialProviderError("TikTok requires one MP4 video or up to ten JPEG, WebP, or PNG images.");
+  const video = kind === "video";
+  if (media.some(asset => asset.generationStatus !== "ready" || !asset.storageKey)) throw new SocialProviderError("Only completed, stored media may be published.");
+  if (options.mode === "direct" && media.some(asset => asset.generationStartedAt) && !options.aiGenerated) throw new SocialProviderError("Declare AI-generated content before publishing this generated media to TikTok.");
+  let duration: number | undefined;
+  if (video) {
+    const bytes = await tiktokMediaBytes(media[0]);
+    try { duration = await tiktokVideoDuration(bytes); }
+    catch { throw new SocialProviderError("Cannot verify the TikTok video duration. Check FFmpeg and use a valid MP4."); }
+    if (options.mode === "inbox" && duration > 600) throw new SocialProviderError("TikTok draft videos must not exceed ten minutes.");
+    if (text.length > 2200) throw new SocialProviderError("The TikTok video caption exceeds 2200 UTF-16 characters.");
+  } else {
+    for (const asset of media) {
+      const source = await tiktokMediaBytes(asset);
+      const photo = await prepareTikTokMedia(source, asset.mimeType!).catch(() => {
+        throw new SocialProviderError("Could not convert the TikTok PNG to JPEG. Attach a JPEG or WebP photo instead.");
+      });
+      if (photo.bytes.length > TIKTOK_MAX_PHOTO_BYTES) throw new SocialProviderError("TikTok photos must be no larger than 20 MB each.");
+    }
+    if (post.title.length > 90 || text.length > 4000) throw new SocialProviderError("TikTok photo titles are limited to 90 and descriptions to 4000 UTF-16 characters.");
+  }
+  if (options.mode === "direct") {
+    let creator;
+    try { creator = await queryTikTokCreatorInfo(credentials.accessToken, fetch); }
+    catch (error) {
+      if (error instanceof TikTokCreatorInfoError) throw new SocialProviderError(error.message, error.status);
+      throw error;
+    }
+    if (creator.creatorUsername !== options.creatorUsername || !validTikTokChoices(options, creator)) throw new SocialProviderError("TikTok creator settings changed. Review and confirm the post again.");
+    if (video && duration !== undefined && duration > creator.maxVideoPostDurationSec) throw new SocialProviderError("The video exceeds this creator's TikTok duration limit.");
+  }
+  const postInfo = options.mode === "direct" ? {
+    privacy_level: options.privacyLevel, disable_comment: !options.allowComment,
+    brand_content_toggle: options.brandContent, brand_organic_toggle: options.brandOrganic,
+    ...(video ? { ...(text.trim() ? { title: text } : {}), disable_duet: !options.allowDuet, disable_stitch: !options.allowStitch, is_aigc: options.aiGenerated } : {}),
+  } : {};
+  let source;
+  try {
+    source = video
+      ? { source: "PULL_FROM_URL", video_url: tiktokMediaUrl(post.workspaceId, media[0].id) }
+      : { source: "PULL_FROM_URL", photo_images: media.map(asset => tiktokMediaUrl(post.workspaceId, asset.id)), photo_cover_index: 0 };
+  } catch {
+    throw new SocialProviderError("Configure a public HTTPS APP_URL and encryption secret for TikTok media delivery.", 503);
+  }
+  const path = video ? options.mode === "direct" ? "post/publish/video/init" : "post/publish/inbox/video/init" : "post/publish/content/init";
+  const body = video ? { ...(options.mode === "direct" ? { post_info: postInfo } : {}), source_info: source } : {
+    media_type: "PHOTO", post_mode: options.mode === "direct" ? "DIRECT_POST" : "MEDIA_UPLOAD",
+    post_info: { title: post.title, description: text, ...postInfo }, source_info: source, is_aigc: options.aiGenerated,
+  };
+  const initialized = await tiktok(path, credentials, z.object({ publish_id: z.string().min(1).max(64) }), body);
+  const state: ProviderState = { stage: options.mode === "inbox" ? "tiktok-inbox" : "tiktok-pull", id: initialized.publish_id, createdAt: Date.now() };
+  await checkpoint(state);
+  return processing(state);
+}
+
+export async function publishToCustomerAccount(platform: SocialPlatform, credentials: CustomerCredentials, post: PostsDocument, media: MediaAssetsDocument[], checkpoint: Checkpoint, savedState?: ProviderState, account?: { id: number }): Promise<ProviderResult> {
   if (credentials.expiresAt && new Date(credentials.expiresAt).getTime() <= Date.now()) throw new SocialProviderError("Reconnect this account: its access token has expired.", 401);
   if (platform === "linkedin" && credentials.oauthMode === "managed") {
     const config = managedSocialConfiguration();
@@ -274,12 +391,12 @@ export async function publishToCustomerAccount(platform: SocialPlatform, credent
   }
   if (credentials.oauthMode === "managed" && !savedState) {
     const config = managedSocialConfiguration();
-    if (platform === "tiktok" && credentials.privacyLevel !== "SELF_ONLY" && !config.publicPosting.includes("tiktok")) throw new SocialProviderError("TikTok public posting requires provider audit approval.", 403);
     if (platform === "youtube" && credentials.privacyLevel !== "private" && !config.publicPosting.includes("youtube")) throw new SocialProviderError("YouTube non-private posting requires provider audit approval.", 403);
   }
-  const text = textFor(post, platform);
+  const text = platform === "tiktok" ? tiktokCaption(post.baseContent, post.variants.tiktok) : textFor(post, platform);
   if (media.some(asset => asset.workspaceId !== post.workspaceId)) throw new SocialProviderError("Media does not belong to this workspace.", 403);
   if (savedState) return resume(platform, credentials, post, text, media, checkpoint, savedState);
+  if (platform === "tiktok") return publishTikTok(credentials, post, text, media, checkpoint, account);
   const asset = media[0];
   if (platform !== "x" && !(platform === "instagram" && credentials.instagramLogin === "unified") && media.length > 1) throw new SocialProviderError("This adapter currently accepts one attachment per post. Create separate posts for additional media.");
   if (platform === "x") {
@@ -401,19 +518,12 @@ export async function publishToCustomerAccount(platform: SocialPlatform, credent
     await checkpoint(next);
     return processing(next);
   }
-  if (typeof credentials.aiGenerated !== "boolean") throw new SocialProviderError("Reconnect TikTok with an explicit AI-generated-media declaration.");
-  const creator = await tiktok("post/publish/creator_info/query", credentials, z.object({ privacy_level_options: z.array(z.string()), comment_disabled: z.boolean(), duet_disabled: z.boolean(), stitch_disabled: z.boolean() }));
-  if (!creator.privacy_level_options.includes(credentials.privacyLevel || "")) throw new SocialProviderError("Reconnect TikTok and choose an allowed privacy level.");
-  const initialized = await tiktok("post/publish/video/init", credentials, z.object({ publish_id: z.string(), upload_url: z.string() }), { post_info: { title: text, privacy_level: credentials.privacyLevel, disable_comment: creator.comment_disabled, disable_duet: creator.duet_disabled, disable_stitch: creator.stitch_disabled, is_aigc: !!asset.generationStartedAt || credentials.aiGenerated }, source_info: { source: "FILE_UPLOAD", video_size: bytes.length, chunk_size: bytes.length, total_chunk_count: 1 } });
-  const state: ProviderState = { stage: "tiktok-upload", id: initialized.publish_id, createdAt: Date.now() };
-  await checkpoint(state);
-  await upload(initialized.upload_url, bytes, asset.mimeType, ["tiktokapis.com"], { "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}` });
-  return processing(state);
+  throw new SocialProviderError("Unsupported publishing platform.");
 }
 
 async function resume(platform: SocialPlatform, credentials: CustomerCredentials, post: PostsDocument, text: string, media: MediaAssetsDocument[], checkpoint: Checkpoint, state: ProviderState): Promise<ProviderResult> {
   if (state.stage === "sending") throw new SocialProviderError("A previous publishing request may have been accepted. Check the platform before creating a new post.", 409, true);
-  if (Date.now() - state.createdAt > 24 * 3600000) throw new SocialProviderError("Provider processing exceeded 24 hours. Verify the account before retrying.", 409, true);
+  if (!(platform === "tiktok" && state.inboxDelivered) && Date.now() - state.createdAt > 24 * 3600000) throw new SocialProviderError("Provider processing exceeded 24 hours. Verify the account before retrying.", 409, true);
   if (platform === "instagram" && credentials.instagramLogin === "unified" && state.stage === "instagram-carousel") return instagramCarousel(credentials, text, media, checkpoint, state);
   if (platform === "x" && state.stage === "x-media" && state.id) {
     const result = await json(`https://api.x.com/2/media/upload?command=STATUS&media_id=${encodeURIComponent(state.id)}`, credentials, z.object({ data: z.object({ processing_info: z.object({ state: z.string() }).optional() }) }));
@@ -448,10 +558,23 @@ async function resume(platform: SocialPlatform, credentials: CustomerCredentials
     const published = await json(`${base}/${target(credentials)}/${platform === "instagram" ? "media_publish" : "threads_publish"}`, credentials, idResponse, { creation_id: state.id });
     return completed(published.id);
   }
-  if (platform === "tiktok" && state.stage === "tiktok-upload" && state.id) {
-    const result = await tiktok("post/publish/status/fetch", credentials, z.object({ status: z.string(), publicaly_available_post_id: z.array(z.string()).optional() }), { publish_id: state.id });
-    if (result.status === "FAILED") throw new SocialProviderError("TikTok rejected the uploaded post.");
-    return result.status === "PUBLISH_COMPLETE" ? completed(result.publicaly_available_post_id?.[0] || state.id) : processing(state);
+  if (platform === "tiktok" && ["tiktok-upload", "tiktok-pull", "tiktok-inbox"].includes(state.stage) && state.id) {
+    const result = await tiktok("post/publish/status/fetch", credentials, z.object({
+      status: z.string(), fail_reason: z.string().optional(),
+      publicaly_available_post_id: z.array(z.union([z.string().regex(/^\d+$/), z.number().int().safe().transform(String)])).optional(),
+    }), { publish_id: state.id });
+    if (result.status === "FAILED") {
+      const reason = result.fail_reason && /^[a-z_]+$/.test(result.fail_reason) ? ` (${result.fail_reason})` : "";
+      throw new SocialProviderError(`TikTok rejected the submission${reason}. Check its media, permissions and creator settings before retrying.`, 400, false, true);
+    }
+    if (result.status === "PUBLISH_COMPLETE") return completed(result.publicaly_available_post_id?.[0] || null);
+    if (result.status === "SEND_TO_USER_INBOX") {
+      const next = { ...state, inboxDelivered: true };
+      if (!state.inboxDelivered) await checkpoint(next);
+      return processing(next);
+    }
+    if (!["PROCESSING_UPLOAD", "PROCESSING_DOWNLOAD"].includes(result.status)) throw new SocialProviderError("TikTok returned an unknown publication status. Check TikTok before retrying.", 409, true);
+    return processing(state);
   }
   if (platform === "youtube" && state.stage === "youtube-upload" && state.uploadUrl && state.size) {
     let response: Response;

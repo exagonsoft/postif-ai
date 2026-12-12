@@ -19,7 +19,8 @@ export async function reconcileAutomaticPostMedia({ deadline, limit = 20, target
             const [asset] = await tx.find(mediaAssets, and(eq("id", post.automaticMediaId), eq("workspaceId", post.workspaceId)), {});
             if (asset && ["queued", "processing"].includes(asset.generationStatus))
                 return;
-            const expired = !post.mediaDraft && (!post.scheduledAt || post.scheduledAt <= new Date());
+            const needsTikTokReview = post.platforms.includes("tiktok");
+            const expired = !post.mediaDraft && !needsTikTokReview && (!post.scheduledAt || post.scheduledAt <= new Date());
             if (!asset || asset.generationStatus !== "ready" || !asset.storageKey || expired) {
                 const message = expired && asset?.generationStatus === "ready"
                     ? "Media is ready, but the publishing time has passed. Choose a new time before scheduling."
@@ -29,9 +30,9 @@ export async function reconcileAutomaticPostMedia({ deadline, limit = 20, target
                     await queueWorkspaceNotification(tx, `media-failed:${post.id}:${post.automaticMediaId}`, post.workspaceId, "publish_failed", post.mediaDraft ? "Media draft needs attention" : "Scheduled post needs attention", `${post.title}: ${message}`, "/app/posts");
                 return { kind: post.automaticMedia?.kind || "unknown", result: "failed" };
             }
-            const status = post.mediaDraft ? "draft" : post.requiresApproval ? "pending_approval" : "scheduled";
-            await tx.update(posts, eq("id", post.id), { status, mediaIds: [...new Set([...post.mediaIds, asset.id])], ...(post.mediaDraft ? { mediaDraft: false, automaticMedia: null, automaticMediaId: null } : {}), approvedAt: null, approvedBy: null, approvalNote: null, updatedAt: new Date() });
-            if (post.mediaDraft) {
+            const status = post.mediaDraft || needsTikTokReview ? "draft" : post.requiresApproval ? "pending_approval" : "scheduled";
+            await tx.update(posts, eq("id", post.id), { status, mediaIds: [...new Set([...post.mediaIds, asset.id])], ...(post.mediaDraft || needsTikTokReview ? { mediaDraft: false, automaticMedia: null, automaticMediaId: null } : {}), ...(needsTikTokReview ? { tiktokOptions: null } : {}), approvedAt: null, approvedBy: null, approvalNote: null, updatedAt: new Date() });
+            if (post.mediaDraft || needsTikTokReview) {
                 completed++;
                 return { kind: asset.assetType, result: "ready" };
             }

@@ -17,6 +17,13 @@ export interface PlanDefinition {
   teamCollaboration: boolean;
   campaignsEnabled: boolean;
   advancedAnalytics: boolean;
+  conversationLimits: {
+    contacts: number;
+    activeAgents: number;
+    publishedAutomations: number;
+    monthlyAutomatedConversations: number;
+    inboxSeats: number;
+  };
   popular?: boolean;
   features: string[];
 }
@@ -39,6 +46,7 @@ export const SUBSCRIPTION_PLANS: Record<PlanDefinition["slug"], PlanDefinition> 
     teamCollaboration: false,
     campaignsEnabled: false,
     advancedAnalytics: false,
+    conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
     features: [
       "1 Brand Profile",
       "2 Connected Social Channels",
@@ -64,6 +72,7 @@ export const SUBSCRIPTION_PLANS: Record<PlanDefinition["slug"], PlanDefinition> 
     teamCollaboration: false,
     campaignsEnabled: true,
     advancedAnalytics: false,
+    conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
     features: [
       "1 Brand Profile",
       "3 Connected Social Channels",
@@ -89,6 +98,7 @@ export const SUBSCRIPTION_PLANS: Record<PlanDefinition["slug"], PlanDefinition> 
     teamCollaboration: false,
     campaignsEnabled: true,
     advancedAnalytics: false,
+    conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
     features: [
       "1 Brand Profile",
       "3 Connected Social Channels",
@@ -114,6 +124,7 @@ export const SUBSCRIPTION_PLANS: Record<PlanDefinition["slug"], PlanDefinition> 
     teamCollaboration: true,
     campaignsEnabled: true,
     advancedAnalytics: true,
+    conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
     features: [
       "3 Brand Profiles",
       "8 Connected Social Channels",
@@ -139,6 +150,7 @@ export const SUBSCRIPTION_PLANS: Record<PlanDefinition["slug"], PlanDefinition> 
     teamCollaboration: true,
     campaignsEnabled: true,
     advancedAnalytics: true,
+    conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
     popular: true,
     features: [
       "3 Brand Profiles",
@@ -165,6 +177,7 @@ export const SUBSCRIPTION_PLANS: Record<PlanDefinition["slug"], PlanDefinition> 
     teamCollaboration: true,
     campaignsEnabled: true,
     advancedAnalytics: true,
+    conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
     features: [
       "Up to 15 Client Brands",
       "40 Connected Social Channels",
@@ -185,6 +198,7 @@ export const AI_OPERATION_COSTS: Record<string, { label: string; credits: number
   agent_strategy: { label: "AI Agent Weekly Plan & Strategy", credits: 15 },
   brand_discovery: { label: "AI Website Brand Discovery", credits: 12 },
   media_blueprint: { label: "AI Visual Prompt & Alt-Text", credits: 6 },
+  conversation_agent_test: { label: "AI Agent Sandbox Test", credits: 3 },
 };
 
 export function getPlanDefinition(planSlug: string): PlanDefinition {

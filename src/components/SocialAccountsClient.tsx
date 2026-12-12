@@ -138,7 +138,11 @@ export function SocialAccountsClient({ accounts, maxChannels, planName, canManag
       {SOCIAL_LIFECYCLE_CAPABILITIES[platform].oauth && <button type="button" disabled={busy || !clientId || (platform !== "x" && !clientSecret) || !callbackOrigin} onClick={() => void submit("authorize")} className="rounded-xl border p-3 text-sm font-bold disabled:opacity-50">{t("customer.text.659")}</button>}
     </form></details>}
     {!accounts.length && <div className="surface-card rounded-3xl p-8 text-center text-sm text-[var(--text-muted)]">{t("customer.text.660")}</div>}
-    <div className="grid gap-4 md:grid-cols-2">{accounts.map(account => <div key={account.id} id={`social-account-${account.id}`} className="surface-card scroll-mt-6 space-y-3 rounded-3xl p-6">
+    {accounts.length > 0 && <details id="connected-social-accounts" className="space-y-4">
+      <summary className="cursor-pointer rounded-2xl border border-[var(--border-subtle)] px-4 py-3 text-sm font-bold">
+        {t("social.managed.accountCount", { count: formatNumber(accounts.length) })}
+      </summary>
+      <div className="grid gap-4 md:grid-cols-2">{accounts.map(account => <div key={account.id} id={`social-account-${account.id}`} className="surface-card scroll-mt-6 space-y-3 rounded-3xl p-6">
       <h2 className="font-bold">{account.accountName}</h2><p className="text-sm">{account.handle} · {account.platform}</p>
       <p className="text-xs">{account.integrationMode === "customer_credentials" ? t("customer.text.661") : account.integrationMode === "managed_oauth" ? t("social.managed.connectionMode") : t("customer.text.662")} · {displayStatus(account.status)}</p>
       {account.lastError && <p className="text-xs text-amber-400">{account.lastError}</p>}
@@ -153,6 +157,7 @@ export function SocialAccountsClient({ accounts, maxChannels, planName, canManag
         {account.platform !== "facebook" && <button disabled={busy} onClick={() => void submit("renew", account.id)} className="text-xs">{t("customer.text.668")}</button>}
         <button disabled={busy} onClick={() => void submit("disconnect", account.id)} className="inline-flex items-center gap-1 text-xs text-rose-400"><Unplug className="h-4 w-4" />{t("customer.text.669")}</button>
       </div>}
-    </div>)}</div>
+      </div>)}</div>
+    </details>}
   </div>;
 }

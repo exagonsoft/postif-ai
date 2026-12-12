@@ -6,6 +6,8 @@ import { catalogCollections } from "./catalog-schema";
 import { socialLifecycleCollections } from "./social-lifecycle-schema";
 import { workerCollections } from "./worker-schema";
 import { mediaUploadCollections } from "./media-upload-schema";
+import { conversationCollections } from "./conversations-schema";
+import type { TikTokPostOptions } from "@/lib/tiktok-post-types";
 
 export interface PlatformVariant {
   content: string;
@@ -223,6 +225,7 @@ export interface PostsDocument {
   platforms: string[];
   variants: Record<string, PlatformVariant>;
   mediaIds: number[];
+  tiktokOptions?: TikTokPostOptions | null;
   createdByAgent: boolean;
   approvalNote: string | null;
   requiresApproval: boolean;
@@ -230,6 +233,7 @@ export interface PostsDocument {
   approvedBy: number | null;
   notifyOnPublish: boolean;
   automaticMedia: { kind: "image" | "video" | "gif" } | null;
+  mediaLanguage?: import("@/lib/brand-media-brief").MediaLanguage;
   automaticMediaId: number | null;
   idempotencyKey: string | null;
   deliveryMode?: "immediate" | "scheduled";
@@ -238,7 +242,7 @@ export interface PostsDocument {
   updatedAt: Date;
 }
 export const posts = defineCollection<PostsDocument>("posts", {
-  defaults: () => ({ campaignId: null, topic: "", contentType: "Educational Post", tone: "Professional", status: "draft", scheduledAt: null, publishedAt: null, timezone: "America/New_York", platforms: [], variants: {}, mediaIds: [], createdByAgent: false, approvalNote: null, requiresApproval: true, approvedAt: null, approvedBy: null, notifyOnPublish: true, automaticMedia: null, automaticMediaId: null, idempotencyKey: null, createdAt: new Date(), updatedAt: new Date() }),
+  defaults: () => ({ campaignId: null, topic: "", contentType: "Educational Post", tone: "Professional", status: "draft", scheduledAt: null, publishedAt: null, timezone: "America/New_York", platforms: [], variants: {}, mediaIds: [], tiktokOptions: null, createdByAgent: false, approvalNote: null, requiresApproval: true, approvedAt: null, approvedBy: null, notifyOnPublish: true, automaticMedia: null, automaticMediaId: null, idempotencyKey: null, createdAt: new Date(), updatedAt: new Date() }),
   primaryKey: "id",
   autoId: true,
   unique: ["id"],
@@ -560,4 +564,4 @@ export const socialCredentials = defineCollection<SocialCredentialsDocument>("so
   validator: { bsonType: "object", required: ["socialAccountId", "workspaceId", "encryptedCredentials", "verifiedAt", "expiresAt"], properties: { socialAccountId: { bsonType: ["int", "long", "double"] }, workspaceId: { bsonType: ["int", "long", "double"] }, encryptedCredentials: { bsonType: "string" }, verifiedAt: { bsonType: "date" }, expiresAt: { bsonType: ["date", "null"] } } },
 });
 
-export const collections = [users, sessions, workspaces, workspaceMembers, brands, socialAccounts, aiConfigurations, aiUsageRecords, posts, publishingJobs, campaigns, mediaAssets, agentConfigurations, agentActions, analyticsSnapshots, notifications, auditLogs, featureFlags, notificationPreferences, pushSubscriptions, notificationDeliveries, socialCredentials, ...entitlementCollections, ...accountCollections, ...billingCollections, ...catalogCollections, ...socialLifecycleCollections, ...workerCollections, ...mediaUploadCollections];
+export const collections = [users, sessions, workspaces, workspaceMembers, brands, socialAccounts, aiConfigurations, aiUsageRecords, posts, publishingJobs, campaigns, mediaAssets, agentConfigurations, agentActions, analyticsSnapshots, notifications, auditLogs, featureFlags, notificationPreferences, pushSubscriptions, notificationDeliveries, socialCredentials, ...entitlementCollections, ...accountCollections, ...billingCollections, ...catalogCollections, ...socialLifecycleCollections, ...workerCollections, ...mediaUploadCollections, ...conversationCollections];

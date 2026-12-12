@@ -12,6 +12,7 @@ import { renewSocialCredentials, syncSocialAnalytics } from "./social-lifecycle"
 import { hasTime, workerBudgetMs, type WorkerOptions } from "./worker-budget";
 import { withWorkerDeadline } from "./worker-network";
 import { cleanupExpiredMediaUploads } from "./media-upload-intents";
+import { processConversationEvents } from "./conversation-runtime";
 
 type Phase = { name: string; budget: number; run: (options: WorkerOptions) => Promise<unknown> };
 export async function runWorkerSweep() {
@@ -32,6 +33,7 @@ export async function runWorkerSweep() {
     { name: "notifications", budget: 5000, run: options => deliverNotifications({ ...options, limit: 2 }) },
     { name: "billing_reconciliation", budget: 5000, run: options => refreshSubscriptionAllowances({ ...options, limit: 1, reconcile: true }) },
     { name: "media_upload_cleanup", budget: 4000, run: options => cleanupExpiredMediaUploads({ ...options, limit: 3 }) },
+    { name: "conversation_events", budget: 2500, run: options => processConversationEvents({ deadline: options.deadline ?? Date.now(), limit: 10 }) },
   ];
   const claim = await db.transaction(async tx => {
     const [existing] = await tx.find(workerStates, { key: "sweep" }, { lock: true });

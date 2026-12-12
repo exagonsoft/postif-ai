@@ -1,5 +1,90 @@
 # Managed social OAuth migration
 
+## TikTok local configuration and media access
+
+Set `APP_URL` to the reachable HTTPS tunnel origin, add `tiktok` to the
+existing `SOCIAL_MANAGED_PROVIDERS` list, and configure
+`TIKTOK_OAUTH_CLIENT_ID` (TikTok's client key) and
+`TIKTOK_OAUTH_CLIENT_SECRET`. Keep the existing `ENCRYPTION_SECRET`,
+MongoDB and private media storage configured. Restart the local server after
+changing the environment. Register the exact callback, for example
+`https://sd2vxlp8-3000.brs.devtunnels.ms/api/social/oauth/tiktok/callback`.
+An enabled provider or successful sandbox connection is not App Review approval;
+do not add TikTok to `SOCIAL_OAUTH_PUBLIC_POSTING_PROVIDERS` unless it has been
+approved for public posting.
+
+TikTok must be able to fetch server-hosted media directly from an HTTPS URL
+under a domain or URL prefix verified for the application in TikTok's developer
+portal. Verify the origin and relevant `/api/media/tiktok/` prefix and confirm
+that the tunnel remains reachable while TikTok downloads the asset. The
+application issues an expiring signed URL for a single workspace asset, not a
+public bucket or a redirect to S3. Treat the URL as a bearer secret: do not
+share it, and ensure the tunnel, reverse proxy and hosting access logs do not
+record its query string. Existing private bucket permissions remain unchanged.
+For a Dev Tunnel whose DNS you do not control, TikTok's URL-prefix verification
+can instead require a signature file: verify the root prefix `https://<tunnel>/`
+and place TikTok's exact downloaded verification file in `public\` so it is
+served at that prefix. Confirm the file is publicly reachable without redirects
+before requesting verification. A changed tunnel origin requires a new
+verification and callback registration. Whether a particular tunnel host can
+be verified is determined by TikTok and has not been tested.
+
+Configure TikTok's Sandbox and add the test users in its developer portal.
+Sandbox and unaudited applications have provider-enforced restrictions; in
+particular, Sandbox does not provide Content Posting API access for public
+videos, and successful private testing does not establish access to public
+posting. Consult the current
+[Sandbox documentation](https://developers.tiktok.com/docs/en/add-a-sandbox)
+and [Content Posting API documentation](https://developers.tiktok.com/doc/content-posting-api-get-started/)
+for the account, scope and review requirements.
+
+For a managed connection, TikTok's token response must confirm
+`user.info.basic` and the permission needed for the chosen mode:
+`video.publish` for Direct Post, or `video.upload` for an inbox draft. The
+callback's browser-visible scope list is reconciled with, but cannot replace,
+token-confirmed grants. Existing connections without confirmed scopes must be
+reauthorized. Manual tokens without confirmed grants cannot use these modes.
+
+The server-hosted path uses `PULL_FROM_URL` for one MP4 video or up to ten
+JPEG/WebP photos, with a separate per-post confirmation. Direct Post refreshes
+creator restrictions before submission and checks the actual video duration.
+The inbox path sends a draft to TikTok, not a published post. After inbox
+delivery the job remains pending and its quota reservation remains held until
+TikTok confirms publication or the job is resolved. TikTok can allow several
+posts from one draft; POSTIF-AI records at most the first returned post ID.
+If TikTok does not provide a public post ID, it is left empty rather than
+substituting the publish-operation ID. An uncertain submission is never
+automatically sent again.
+
+The previous server-side `FILE_UPLOAD` path has been replaced because TikTok
+requires URL pulling for server-hosted files. A separate device-origin
+`FILE_UPLOAD` flow is not implemented. TikTok also enforces codec, frame-rate,
+dimensions, account and daily-rate restrictions; a successful mocked test does
+not prove provider acceptance. Photo uploads are limited to 20 MB per image,
+while the existing application media limit remains 50 MiB.
+
+In Studio and the post editor, select the TikTok account and delivery mode,
+review the attached media, and explicitly consent. Direct Post requires a
+visibility choice and AI disclosure for media generated in the app. For an
+inbox draft, make AI and commercial disclosures in TikTok before publishing.
+Changes to the post text, attachment order, or destination require new
+consent. Automatically generated media remains a draft until reviewed.
+
+For the first local OAuth test:
+
+1. In TikTok's Sandbox, configure Login Kit and Content Posting API, apply the
+   changes, register the current tunnel callback and add the test account as a
+   target user. Confirm which client key/secret the Sandbox uses.
+2. Set the environment values above without replacing other providers or
+   secrets; start the app and HTTPS tunnel and verify that the callback origin
+   is reachable. Sign in as a workspace owner/admin through that same origin.
+3. Open Social, select TikTok and consent. Authorize the requested scopes,
+   select the returned account, and verify that its confirmed permissions and
+   connected status are shown. Do not copy tokens or callback URLs into logs.
+4. Do not submit a post during this connection check. A later posting test
+   additionally requires a verified media domain/prefix, compatible media and
+   whatever private-account or Sandbox restrictions TikTok imposes.
+
 ## Local Facebook Pages test — PostifAI Publisher
 
 The separate **PostifAI Publisher** Meta application is intended for Facebook
@@ -241,7 +326,7 @@ an app review, or actual authorization.
 | Instagram | Unified Login uses the separate Instagram Meta app and configuration. Discover the business portfolio and shared professional accounts with `/me` and `/me/assigned_instagram_accounts`; verify app, system-user token and `instagram_basic instagram_content_publish` before selection. | **REQUIRES LIVE VERIFICATION**. Client app roles and portfolio permissions apply in development; external clients require Advanced Access and Live mode. System-user tokens are not passed to Instagram Login refresh. Optional analytics requires `instagram_manage_insights`. Previously stored Instagram Login credentials retain their legacy path. |
 | LinkedIn | Member identity via userinfo; `openid profile w_member_social`. Optional organization flow discovers approved ACLs and names, accepts only ADMINISTRATOR/CONTENT_ADMINISTRATOR, rechecks the initiating member's ACL before selection. | Organizations **REQUIRES PROVIDER APPROVAL** for Community Management and explicit operator enablement; supported `YYYYMM` version required. No sponsored-content-only role is accepted for managed organic posting. `w_organization_social r_organization_admin` requested only for that mode; discovery does not need organization-admin write access. Refresh only if LinkedIn actually issued a grant to an eligible app. |
 | X | `/2/users/me`; `tweet.read tweet.write users.read media.write offline.access`; confidential web client and mandatory S256 PKCE. | Actual developer-project/API access and permitted automation are external gates. Refresh retains rotated grants. No pricing tier is inferred or promised. |
-| TikTok | Login Kit + creator-info query; `user.info.basic video.publish`, optional reviewed `user.info.stats`. Real creator privacy options; explicit AI declaration. Unreviewed managed posting is restricted to `SELF_ONLY`. | **REQUIRES PROVIDER APPROVAL** for required products/scopes; public Direct Post is **BLOCKED** until the app audit and complete product-compliance review. Connection-level choices alone do not certify TikTok's per-post privacy, preview/edit, commercial/music consent and interaction UX requirements. The existing publishing adapter is preserved, not certified as passing that audit. Rotating refresh token and `open_id` are validated. |
+| TikTok | Login Kit + creator-info query; `user.info.basic video.publish` or `video.upload` for inbox drafts. Creator privacy options and explicit per-post AI/commercial/interactions consent. Unreviewed managed Direct Post is restricted to `SELF_ONLY`. | **REQUIRES PROVIDER APPROVAL** for required products/scopes; public Direct Post remains **BLOCKED** until the app audit and product-compliance review. OAuth verifies token-confirmed scopes. Video/photo Direct Post and inbox drafts use signed `PULL_FROM_URL` media; implementation has not been validated against the actual TikTok app entitlement, verified media domain, or review outcome. Rotating refresh tokens and `open_id` are validated. |
 | Pinterest | Discover owned boards, excluding other users' collaborator boards. `boards:read pins:write user_accounts:read`; optional analytics adds `pins:read`. Each board is a distinct destination and channel. | **REQUIRES PROVIDER APPROVAL** / appropriate production API access. Business-account eligibility and actual board access remain provider-enforced. Continuous refresh explicitly requested; preserve returned rotated token and expiry. `/oauth/token/revoke` in the current official schema is **system-user only**, so do not use it for these user grants. |
 | YouTube | Discover authorized channels, not a pasted ID; `youtube.upload youtube.readonly`, S256 PKCE and offline consent. Explicit made-for-kids and visibility selection. | **REQUIRES PROVIDER APPROVAL** where Google OAuth verification/upload audit applies. Default managed visibility is private-only. Non-private posting requires the operator's attestation of the necessary audit. Google can still restrict actual visibility; existing processing/visibility checks remain. |
 | Threads | `/debug_token` verifies the actual user, validity and granted scopes, then `/me` verifies the same account; `threads_basic threads_content_publish`, optional reviewed `threads_manage_insights`. Current official hosts are `threads.com` and `graph.threads.com`. | **REQUIRES PROVIDER APPROVAL** for required external-account access. Development tester access does not assert approval. Real long-lived exchange/expiry and documented unexpired-token refresh; no generic refresh-token grant. |
@@ -494,9 +579,11 @@ independently; disabling new managed onboarding does not delete connections.
 3. Configure the matching server-only Amplify variables, approve only actual
    reviewed integrations, and enable one provider at a time. Never use approval
    flags to bypass a missing provider approval.
-4. Keep public TikTok posting disabled pending the required audit and complete
-   post-level consent/product compliance work. Confirm Google upload audit and
-   actual resulting visibility before allowing non-private managed uploads.
+4. Keep public TikTok posting disabled until the required TikTok audit/provider
+   approval is complete and authorized live-account validation confirms product
+   compliance. Implemented consent controls do not establish approval. Confirm
+   Google upload audit and actual resulting visibility before allowing
+   non-private managed uploads.
 5. Run authorized real-account tests for consent/denial, destination choice,
    publishing, token expiry/rotation, remote revocation, provider-side removal
    and current-version analytics. Capture review evidence without logging tokens.

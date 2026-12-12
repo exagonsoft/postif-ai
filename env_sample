@@ -77,7 +77,9 @@ LINKEDIN_ORGANIZATIONS_ENABLED=false
 META_GRAPH_API_VERSION=v27.0
 X_OAUTH_CLIENT_ID=
 X_OAUTH_CLIENT_SECRET=
-# TikTok calls its OAuth client ID the client key.
+# TikTok calls its OAuth client ID the client key. Local OAuth and TikTok media
+# retrieval need a public HTTPS APP_URL and an exact registered callback.
+# Verify the media URL prefix in TikTok's developer portal before publishing.
 TIKTOK_OAUTH_CLIENT_ID=
 TIKTOK_OAUTH_CLIENT_SECRET=
 PINTEREST_OAUTH_CLIENT_ID=

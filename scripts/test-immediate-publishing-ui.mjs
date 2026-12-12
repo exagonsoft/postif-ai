@@ -98,3 +98,14 @@ test("provider failures and failed status checks stop polling and are visible", 
     } finally { await view.close(); }
   }
 });
+
+test("API-blocked immediate jobs show a reasoned block icon", async () => {
+  const view = await setup([
+    { ok: true, body: { status: "blocked", errorMessage: "Connect a TikTok account" } },
+  ]);
+  try {
+    const icon = view.dom.window.document.querySelector('[aria-label="Connect a TikTok account"]');
+    assert.ok(icon);
+    assert.equal(icon.getAttribute("title"), "Connect a TikTok account");
+  } finally { await view.close(); }
+});

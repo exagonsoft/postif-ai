@@ -58,7 +58,7 @@ globalThis.postifLifecycleTestDb = database;
 globalThis.postifLifecycleEntitlement = { plan: { maxChannels: 10 }, features: { advancedAnalytics: true }, paid: true };
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === "./media-storage" && context.parentURL?.includes("social-provider.ts")) return { url: "data:text/javascript,export async function readMedia(){return Buffer.from('isolated media');}", shortCircuit: true };
+    if (specifier === "./media-storage" && context.parentURL?.includes("social-provider.ts")) return { url: "data:text/javascript,export class MediaStorageError extends Error {};export async function readMedia(){return Buffer.from('isolated media');}", shortCircuit: true };
     const modules = {
       "@/db": "export const db=globalThis.postifLifecycleTestDb;",
       "@/lib/auth": "export async function getAuthContext(){return globalThis.postifLifecycleAuth;}",
@@ -619,7 +619,9 @@ for (const platform of ["x", "linkedin", "threads", "pinterest", "youtube", "tik
     transport = async (url, init) => {
       if (["/2/oauth2/token", "/oauth/v2/accessToken", "/v5/oauth/token", "/token", "/v2/oauth/token/"].includes(url.pathname)) {
         if (platform === "pinterest") assert.equal(init.body.get("continuous_refresh"), "true");
-        return reply({ access_token: "private-managed-access", refresh_token: "private-managed-refresh", expires_in: 7200, refresh_expires_in: 864000, open_id: "creator-id" });
+        return reply({ access_token: "private-managed-access", refresh_token: "private-managed-refresh", expires_in: 7200, refresh_expires_in: 864000, open_id: "creator-id",
+          ...(platform === "x" ? { scope: "tweet.read tweet.write users.read media.write offline.access" } : {}),
+          ...(platform === "tiktok" ? { scope: "user.info.basic,video.publish,video.upload" } : {}) });
       }
       if (["api.instagram.com", "graph.threads.com"].includes(url.hostname) && url.pathname === "/oauth/access_token") return reply({ access_token: "private-short-token", user_id: "123" });
       if (url.pathname === "/access_token") return reply({ access_token: "private-long-token", expires_in: 5184000 });
@@ -676,6 +678,126 @@ for (const platform of ["x", "linkedin", "threads", "pinterest", "youtube", "tik
     }
   });
 }
+test("managed TikTok reconciles callback and token grants before discovery", async () => {
+  process.env.SOCIAL_MANAGED_PROVIDERS = "tiktok";
+  process.env.TIKTOK_OAUTH_CLIENT_ID = "managed-app";
+  process.env.TIKTOK_OAUTH_CLIENT_SECRET = "server-only-managed-secret";
+  const context = { params: Promise.resolve({ platform: "tiktok" }) };
+  const cases = [
+    { token: "user.info.basic,video.publish,video.upload", callback: "user.info.basic,video.publish", granted: ["user.info.basic", "video.publish"], unknown: ["video.upload"], select: true },
+    { callback: "user.info.basic,video.publish", error: "PERMISSION_UNCONFIRMED" },
+    { token: "user.info.basic,video.publish", granted: ["user.info.basic", "video.publish"] },
+    { token: "user.info.basic,video.upload", callback: "user.info.basic,video.publish,video.upload", granted: ["user.info.basic", "video.upload"], uploadOnly: true },
+    { token: "user.info.basic,video.publish", callback: "user.info.basic,video.upload", error: "PERMISSION_UNCONFIRMED" },
+    { token: "user.info.basic", error: "PERMISSION_MISSING" },
+    { token: "", callback: "user.info.basic,video.publish", error: "PERMISSION_MISSING" },
+    { error: "PERMISSION_UNCONFIRMED" },
+    { token: "user.info.basic,video.publish", callback: "user.info.basic,video.publish", duplicate: true, error: "INVALID_REQUEST" },
+    { token: "user.info.basic,video.publish", callback: "user.info.basic,,video.publish", error: "PROVIDER_UNAVAILABLE" },
+  ];
+  for (const item of cases) {
+    let creatorCalls = 0;
+    let userCalls = 0;
+    let userId = "creator-id";
+    transport = async url => {
+      if (url.pathname === "/v2/oauth/token/") return reply({ access_token: "private-managed-access", refresh_token: "private-managed-refresh", expires_in: 7200, open_id: "creator-id", ...(item.token !== undefined ? { scope: item.token } : {}) });
+      if (url.pathname === "/v2/user/info/") {
+        userCalls++;
+        return reply({ data: { user: { open_id: userId, display_name: "Creator" } }, error: { code: "ok" } });
+      }
+      if (url.pathname === "/v2/post/publish/creator_info/query/") {
+        creatorCalls++;
+        return reply({ data: { creator_username: "creator", privacy_level_options: ["SELF_ONLY"] }, error: { code: "ok" } });
+      }
+      throw new Error("Unmocked TikTok request");
+    };
+    const started = await start(new Request(`${process.env.APP_URL}/api/social/oauth/tiktok/start`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    }), context);
+    const auth = new URL((await started.json()).url);
+    assert.equal(auth.searchParams.get("scope"), "user.info.basic,video.publish,video.upload");
+    const url = new URL(`${process.env.APP_URL}/api/social/oauth/tiktok/callback`);
+    url.searchParams.set("state", auth.searchParams.get("state"));
+    url.searchParams.set("code", "provider-code");
+    if (item.callback !== undefined) url.searchParams.append("scopes", item.callback);
+    if (item.duplicate) url.searchParams.append("scopes", item.callback);
+    const wrongState = new URL(url);
+    wrongState.searchParams.set("state", `m_${"a".repeat(43)}`);
+    assert.equal(new URL((await callback(new Request(wrongState), context)).headers.get("location")).searchParams.get("social_error"), "STATE_INVALID");
+    const target = new URL((await callback(new Request(url), context)).headers.get("location"));
+    assert.equal(new URL((await callback(new Request(url), context)).headers.get("location")).searchParams.get("social_error"), "STATE_INVALID");
+    if (item.error) {
+      assert.equal(target.searchParams.get("social_error"), item.error);
+      assert.equal(creatorCalls, 0);
+      assert.equal(userCalls, 0);
+      continue;
+    }
+    const ticket = target.searchParams.get("social_selection");
+    assert.ok(ticket);
+    const dto = await (await listManaged(new Request(`${process.env.APP_URL}/api/social/oauth/tiktok/select?ticket=${ticket}`), context)).json();
+    const destination = dto.destinations[0];
+    assert.deepEqual(destination.permissions, item.granted);
+    assert.deepEqual(destination.requestedPermissions, ["user.info.basic", "video.publish", "video.upload"]);
+    assert.deepEqual(destination.unknownPermissions, item.unknown || []);
+    assert.doesNotMatch(JSON.stringify(dto), /private-|server-only|accessToken|clientSecret/);
+    assert.equal(creatorCalls, item.uploadOnly ? 0 : 1);
+    if (item.uploadOnly) {
+      assert.equal(destination.privacyLevels, undefined);
+      assert.notEqual((await chooseManaged(context, { ticket, destinationId: destination.id, privacyLevel: "SELF_ONLY", aiGenerated: false })).status, 200);
+      userId = "other-creator";
+      assert.notEqual((await chooseManaged(context, { ticket, destinationId: destination.id })).status, 200);
+      userId = "creator-id";
+      assert.equal((await chooseManaged(context, { ticket, destinationId: destination.id })).status, 200);
+      assert.notEqual((await chooseManaged(context, { ticket, destinationId: destination.id })).status, 200);
+      const saved = list(socialCredentials).find(row => row.socialAccountId !== 1);
+      const stored = JSON.parse(decryptSecret(saved.encryptedCredentials));
+      assert.deepEqual(stored.grantedScopes, item.granted);
+      assert.equal(stored.privacyLevel, undefined);
+      assert.equal(stored.aiGenerated, undefined);
+      assert.equal(creatorCalls, 0);
+    }
+    if (item.select) {
+      assert.equal((await chooseManaged(context, { ticket, destinationId: destination.id, privacyLevel: "SELF_ONLY", aiGenerated: false })).status, 200);
+      const saved = list(socialCredentials).find(row => row.socialAccountId !== 1);
+      assert.deepEqual(JSON.parse(decryptSecret(saved.encryptedCredentials)).grantedScopes, item.granted);
+    }
+  }
+});
+
+test("managed TikTok refresh stores rotated grants without inheriting unconfirmed scopes", async () => {
+  process.env.SOCIAL_MANAGED_PROVIDERS = "tiktok";
+  process.env.TIKTOK_OAUTH_CLIENT_ID = "managed-app";
+  process.env.TIKTOK_OAUTH_CLIENT_SECRET = "server-only-managed-secret";
+  let scope = "user.info.basic,video.upload";
+  transport = async () => reply({ access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 7200, open_id: "creator-id", ...(scope === undefined ? {} : { scope }) });
+  const initial = { ...secret, oauthMode: "managed", clientId: "managed-app", accountId: "creator-id", grantedScopes: ["user.info.basic", "video.publish"] };
+  const rotated = await exchangeSocialToken("tiktok", initial, { refresh: true });
+  assert.equal(rotated.refreshToken, "rotated-refresh");
+  assert.deepEqual(rotated.grantedScopes, ["user.info.basic", "video.upload"]);
+  scope = undefined;
+  const unknown = await exchangeSocialToken("tiktok", rotated, { refresh: true });
+  assert.equal(unknown.grantedScopes, undefined);
+  assert.equal(unknown.refreshToken, "rotated-refresh");
+  scope = "";
+  assert.deepEqual((await exchangeSocialToken("tiktok", rotated, { refresh: true })).grantedScopes, []);
+  scope = "user.info.basic,,video.publish";
+  const malformed = await exchangeSocialToken("tiktok", rotated, { refresh: true });
+  assert.equal(malformed.grantedScopes, undefined);
+  assert.equal(malformed.refreshToken, "rotated-refresh");
+});
+test("managed TikTok renewal clears stale account permissions when scopes become unknown", async () => {
+  process.env.SOCIAL_MANAGED_PROVIDERS = "tiktok";
+  process.env.TIKTOK_OAUTH_CLIENT_ID = "managed-app";
+  process.env.TIKTOK_OAUTH_CLIENT_SECRET = "server-only-managed-secret";
+  Object.assign(rows.get(socialAccounts.name)[0], { platform: "tiktok", permissions: ["user.info.basic", "video.publish"] });
+  rows.get(socialCredentials.name)[0].encryptedCredentials = encryptSecret(JSON.stringify({ ...secret, oauthMode: "managed", clientId: "managed-app", accountId: "creator-id", grantedScopes: ["user.info.basic", "video.publish"] }));
+  transport = async () => reply({ access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 7200, open_id: "creator-id" });
+  assert.equal((await renewSocialCredentials({ workspaceId: 1, accountId: 1 })).processed, 1);
+  assert.deepEqual(list(socialAccounts)[0].permissions, []);
+  assert.equal(list(socialAccounts)[0].status, "needs_review");
+  assert.match(list(socialAccounts)[0].lastError, /Reconnect/);
+  assert.equal(JSON.parse(decryptSecret(list(socialCredentials)[0].encryptedCredentials)).refreshToken, "rotated-refresh");
+});
 test("Threads local tester OAuth confirms provider grants and rejects missing, unknown or invalid token data", async () => {
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = "development";
@@ -1068,6 +1190,63 @@ test("managed configuration is optional until enabled and validates the selected
     assert.equal(status({ ...all, NODE_ENV, INSTAGRAM_OAUTH_CONFIG_ID: "" }, "instagram"), "not_configured");
   }
   assert.equal(status({ ...linkedin, NODE_ENV: "production", SOCIAL_OAUTH_APPROVED_PROVIDERS: "invalid,invalid" }, "linkedin"), "available");
+});
+
+test("managed X OAuth binds the exact callback, PKCE verifier and confirmed scopes before account discovery", async () => {
+  const { discoverManagedDestinations, managedScopes } = await import("../src/lib/social-managed-provider.ts");
+  const { SOCIAL_PLATFORM_SPECS } = await import("../src/lib/social-adapters.ts");
+  process.env.SOCIAL_MANAGED_PROVIDERS = "x";
+  process.env.X_OAUTH_CLIENT_ID = "managed-app";
+  process.env.X_OAUTH_CLIENT_SECRET = "server-only-managed-secret";
+  const settings = { clientId: "managed-app", oauthMode: "managed", analyticsEnabled: false };
+  const requested = managedScopes("x", false, false);
+  const callbackUrl = "https://customer-app.example.test/api/social/oauth/x/callback";
+  const authorization = new URL(oauthAuthorizationUrl("x", settings.clientId, "managed-state", "pkce-challenge", settings, requested));
+  assert.equal(oauthCallbackUrl("x"), callbackUrl);
+  assert.equal(authorization.origin, "https://x.com");
+  assert.equal(authorization.pathname, "/i/oauth2/authorize");
+  assert.equal(authorization.searchParams.get("redirect_uri"), callbackUrl);
+  assert.equal(authorization.searchParams.get("scope"), requested.join(" "));
+  assert.equal(authorization.searchParams.get("code_challenge"), "pkce-challenge");
+  assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
+  assert.deepEqual(SOCIAL_PLATFORM_SPECS.x.officialScopes, requested);
+
+  let tokenScope = requested.join(" ");
+  let includeRefresh = true;
+  transport = async (url, init) => {
+    if (url.pathname === "/2/oauth2/token") {
+      assert.equal(init.method, "POST");
+      assert.equal(init.body.get("grant_type"), "authorization_code");
+      assert.equal(init.body.get("code"), "private-authorization-code");
+      assert.equal(init.body.get("redirect_uri"), callbackUrl);
+      assert.ok(init.body.get("code_verifier"));
+      assert.equal(new Headers(init.headers).get("Authorization"),
+        `Basic ${Buffer.from("managed-app:server-only-managed-secret").toString("base64")}`);
+      return reply({ access_token: "private-managed-access", expires_in: 7200,
+        ...(includeRefresh ? { refresh_token: "private-managed-refresh" } : {}),
+        ...(tokenScope === undefined ? {} : { scope: tokenScope }) });
+    }
+    if (url.pathname === "/2/users/me") return reply({ data: { id: "x-user-id", name: "X User", username: "x_user" } });
+    throw new Error("Unmocked X OAuth request");
+  };
+  const discover = () => discoverManagedDestinations("x", settings,
+    { code: "private-authorization-code", verifier: "private-pkce-verifier" }, false);
+  const [destination] = await discover();
+  assert.equal(destination.id, "x-user-id");
+  assert.equal(destination.credentials.accountId, "x-user-id");
+  assert.deepEqual(destination.permissions, requested);
+  assert.deepEqual(destination.credentials.grantedScopes, requested);
+
+  for (const scope of [undefined, requested.filter(value => value !== "media.write").join(" ")]) {
+    tokenScope = scope;
+    calls = [];
+    await assert.rejects(discover, /PERMISSION_MISSING/);
+    assert.equal(calls.filter(call => call.url.pathname === "/2/users/me").length, 0,
+      "Do not discover or persist an identity before required scopes are confirmed");
+  }
+  tokenScope = requested.join(" ");
+  includeRefresh = false;
+  await assert.rejects(discover, /offline refresh token/);
 });
 
 test("LinkedIn introspection distinguishes confirmed, missing, unknown and inactive grants", async () => {

@@ -1,9 +1,46 @@
 "use client";
 
 import { useAppLanguage } from "@/i18n/provider";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useToast } from "./ToastProvider";
-import { Download, Sparkles, BarChart3 } from "lucide-react";
+import Link from "next/link";
+import { Download, BarChart3 } from "lucide-react";
+
+interface Channel {
+  id: number;
+  platform: string;
+  accountName: string;
+  handle: string;
+  followersCount: number;
+}
+
+interface ProviderSnapshot {
+  id: number;
+  socialAccountId: number;
+  platform: string;
+  day: string;
+  capturedAt: string;
+  metrics: Record<string, number>;
+  unavailableMetrics: string[];
+  coverage: string;
+}
+
+interface SyncStatus {
+  socialAccountId: number;
+  analyticsStatus: string;
+  analyticsMessage: string | null;
+}
+
+interface Publication {
+  id: number;
+  postId: number;
+  title: string;
+  contentType: string;
+  platform: string;
+  status: string;
+  errorMessage: string | null;
+  date: string;
+}
 
 interface SnapshotRow {
   id: number;
@@ -21,208 +58,326 @@ interface SnapshotRow {
   isSampleData: boolean;
 }
 
-export function AnalyticsClient({ snapshots, advanced = false }: { snapshots: SnapshotRow[]; advanced?: boolean }) {
-  const { t, formatDate, formatNumber } = useAppLanguage();
+const METRIC_ORDER = [
+  "impressions", "uniqueImpressions", "reach", "views", "profileViews",
+  "engagements", "reactions", "likes", "comments", "replies", "shares",
+  "reposts", "quotes", "clicks", "pinClicks", "saves", "followers",
+  "subscribers", "pageLikes", "posts", "videos", "media", "sampledPosts",
+];
 
-  const displayPostType = (value: string) => ({"Educational Post": t("customer.text.262"), "Product Announcement": t("customer.text.263"), "Case Study": t("customer.text.264"), "Carousel": t("customer.text.265"), "Video Script": t("customer.text.266")} as Record<string, string>)[value] ?? value;
-  const displayDate = (value: string) => {
-    const monthDay = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})$/.exec(value);
-    const date = monthDay ? new Date(Date.UTC(2000, ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].indexOf(monthDay[1]), Number(monthDay[2]))) : /^\d{4}-\d{2}-\d{2}/.test(value) ? new Date(value) : null;
-    return date && !Number.isNaN(date.getTime()) ? formatDate(date, { month: "short", day: "numeric", timeZone: "UTC" }) : value;
-  };
+export function AnalyticsClient({
+  snapshots,
+  providerSnapshots,
+  channels,
+  statuses,
+  publications,
+  publicationStats,
+  advanced = false,
+}: {
+  snapshots: SnapshotRow[];
+  providerSnapshots: ProviderSnapshot[];
+  channels: Channel[];
+  statuses: SyncStatus[];
+  publications: Publication[];
+  publicationStats: { completed: number; failed: number; publishedThisMonth: number };
+  advanced?: boolean;
+}) {
+  const { t, formatDate, formatNumber } = useAppLanguage();
   const { toast } = useToast();
   const [platformFilter, setPlatformFilter] = useState("all");
   const [postTypeFilter, setPostTypeFilter] = useState("all");
 
-  const filtered = snapshots.filter((row) => {
-    const platOk = platformFilter === "all" || row.platform === platformFilter;
-    const typeOk = postTypeFilter === "all" || row.postType === postTypeFilter;
-    return platOk && typeOk;
+  const latestSnapshots = useMemo(() => {
+    const latest = new Map<number, ProviderSnapshot>();
+    for (const snapshot of providerSnapshots) {
+      if (!latest.has(snapshot.socialAccountId)) latest.set(snapshot.socialAccountId, snapshot);
+    }
+    return latest;
+  }, [providerSnapshots]);
+
+  const visibleChannels = channels.filter(channel =>
+    platformFilter === "all" || channel.platform === platformFilter);
+  const visibleSnapshots = visibleChannels.flatMap(channel => {
+    const snapshot = latestSnapshots.get(channel.id);
+    return snapshot ? [{ channel, snapshot }] : [];
   });
+  const metricKeys = [...new Set(visibleSnapshots.flatMap(({ snapshot }) => Object.keys(snapshot.metrics)))]
+    .sort((a, b) => {
+      const ai = METRIC_ORDER.indexOf(a);
+      const bi = METRIC_ORDER.indexOf(b);
+      return (ai < 0 ? METRIC_ORDER.length : ai) - (bi < 0 ? METRIC_ORDER.length : bi) || a.localeCompare(b);
+    });
 
-  const totals = filtered.reduce(
-    (acc, r) => ({
-      impressions: acc.impressions + r.impressions,
-      reach: acc.reach + r.reach,
-      engagements: acc.engagements + r.engagements,
-      clicks: acc.clicks + r.clicks,
-    }),
-    { impressions: 0, reach: 0, engagements: 0, clicks: 0 }
-  );
+  const deliveryCount = publicationStats.completed + publicationStats.failed;
+  const deliveryRate = deliveryCount
+    ? formatNumber(publicationStats.completed / deliveryCount, { style: "percent", maximumFractionDigits: 0 })
+    : "—";
+  const audience = channels.reduce((total, channel) =>
+    total + (latestSnapshots.get(channel.id)?.metrics.followers ?? channel.followersCount), 0);
 
-  const engagementRate = formatNumber(totals.impressions > 0 ? totals.engagements / totals.impressions : 0, { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  // Grounded recommendation computed from filtered snapshots
-  const byType: Record<string, { imp: number; eng: number }> = {};
-  for (const r of filtered) {
-    if (!byType[r.postType]) byType[r.postType] = { imp: 0, eng: 0 };
-    byType[r.postType].imp += r.impressions;
-    byType[r.postType].eng += r.engagements;
-  }
-  const rankedTypes = Object.entries(byType)
-    .map(([type, v]) => ({
-      type,
-      rate: v.imp > 0 ? (v.eng / v.imp) * 100 : 0,
-    }))
-    .sort((a, b) => b.rate - a.rate);
+  const displayMetric = (key: string) => {
+    const translated = t(`customer.metric.${key}`);
+    return translated.startsWith("customer.metric.") ? key.replace(/([a-z])([A-Z])/g, "$1 $2") : translated;
+  };
+  const displayStatus = (value: string) => {
+    const translated = t(`customer.status.${value}`);
+    return translated.startsWith("customer.status.") ? value.replaceAll("_", " ") : translated;
+  };
+  const displayPostType = (value: string) => ({
+    "Educational Post": t("customer.text.262"),
+    "Product Announcement": t("customer.text.263"),
+    "Case Study": t("customer.text.264"),
+    "Carousel": t("customer.text.265"),
+    "Video Script": t("customer.text.266"),
+  } as Record<string, string>)[value] ?? value;
+  const displayDate = (value: string) => {
+    const monthDay = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})$/.exec(value);
+    const date = monthDay
+      ? new Date(Date.UTC(2000, ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].indexOf(monthDay[1]), Number(monthDay[2])))
+      : /^\d{4}-\d{2}-\d{2}/.test(value) ? new Date(value) : null;
+    return date && !Number.isNaN(date.getTime())
+      ? formatDate(date, { dateStyle: "medium", timeZone: "UTC" })
+      : value;
+  };
 
   const exportCsv = () => {
     if (!advanced) return;
-    const header =
-      t("customer.text.252");
-    const lines = filtered.map(
-      (r) =>
-        `${displayDate(r.dateLabel)},${r.platform},"${displayPostType(r.postType)}",${r.impressions},${r.reach},${r.engagements},${r.likes},${r.comments},${r.shares},${r.clicks},${r.followers}`
-    );
+    const csvCell = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
+    const lines = visibleSnapshots.map(({ channel, snapshot }) =>
+      [channel.platform, channel.accountName, snapshot.day,
+        ...metricKeys.map(key => snapshot.metrics[key] ?? "")].map(csvCell).join(","));
+    const header = ["platform", "account", "captured day", ...metricKeys].map(csvCell).join(",");
     const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `postif-ai-analytics-${platformFilter}.csv`;
-    a.click();
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `postif-ai-channel-analytics-${platformFilter}.csv`;
+    anchor.click();
     URL.revokeObjectURL(url);
-    toast(t("customer.text.253"), t("customer.downloadedRows", { count: formatNumber(filtered.length) }));
+    toast(t("customer.text.253"), t("customer.downloadedRows", { count: formatNumber(lines.length) }));
   };
 
-  const maxImp = Math.max(1000, ...filtered.map((f) => f.impressions));
-  if (!snapshots.length) return <p className="surface-card rounded-2xl p-5 text-sm text-[var(--text-muted)]">{t("customer.text.254")}</p>;
+  const platforms = [...new Set([...channels.map(channel => channel.platform), ...snapshots.map(row => row.platform)])].sort();
+  const recentPublications = publications.slice(0, 50);
+  const filteredHistorical = snapshots.filter(row =>
+    (platformFilter === "all" || row.platform === platformFilter) &&
+    (postTypeFilter === "all" || row.postType === postTypeFilter));
+  const historicalTypes = [...new Set(snapshots.map(row => row.postType))];
 
   return (
     <div className="space-y-8">
-      <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-bold text-amber-300">
-            {t("customer.text.255")}
-          </span>
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label={t("customer.analytics.summary")}>
+        {[
+          { label: t("customer.analytics.connectedChannels"), value: formatNumber(channels.length), color: "text-cyan-400" },
+          { label: t("customer.analytics.audience"), value: formatNumber(audience), color: "text-violet-400" },
+          { label: t("customer.analytics.publishedThisMonth"), value: formatNumber(publicationStats.publishedThisMonth), color: "text-emerald-400" },
+          { label: t("customer.analytics.deliveryRate"), value: deliveryRate, color: "text-amber-400" },
+        ].map(card => (
+          <article key={card.label} className="surface-card rounded-3xl p-5">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">{card.label}</h2>
+            <p className={`mt-2 text-3xl font-extrabold ${card.color}`}>{card.value}</p>
+          </article>
+        ))}
+      </section>
 
-          <select
-            value={platformFilter}
-            onChange={(e) => setPlatformFilter(e.target.value)}
-            className="elevated-card rounded-xl px-3 py-2 text-xs font-bold uppercase"
+      <section className="surface-card space-y-5 rounded-3xl p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-5 w-5 text-violet-400" />
+              <h2 className="text-base font-extrabold">{t("customer.analytics.channelMetrics")}</h2>
+            </div>
+            <p className="mt-1 max-w-3xl text-xs text-[var(--text-secondary)]">{t("customer.analytics.coverageNote")}</p>
+          </div>
+          {advanced && <button
+            type="button"
+            onClick={exportCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white"
           >
-            <option value="all">{t("customer.text.256")}</option>
-            <option value="linkedin">LinkedIn</option>
-            <option value="x">X (Twitter)</option>
-            <option value="instagram">Instagram</option>
-            <option value="tiktok">TikTok</option>
-          </select>
+            <Download className="h-3.5 w-3.5" /> {t("customer.text.267")}
+          </button>}
+        </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="analytics-platform" className="text-xs font-semibold">{t("customer.analytics.filterChannel")}</label>
           <select
-            value={postTypeFilter}
-            onChange={(e) => setPostTypeFilter(e.target.value)}
+            id="analytics-platform"
+            value={platformFilter}
+            onChange={event => setPlatformFilter(event.target.value)}
             className="elevated-card rounded-xl px-3 py-2 text-xs font-bold"
           >
-            <option value="all">{t("customer.text.261")}</option>
-            <option value="Educational Post">{t("customer.text.262")}</option>
-            <option value="Product Announcement">{t("customer.text.263")}</option>
-            <option value="Case Study">{t("customer.text.264")}</option>
-            <option value="Carousel">{t("customer.text.265")}</option>
-            <option value="Video Script">{t("customer.text.266")}</option>
+            <option value="all">{t("customer.analytics.allChannels")}</option>
+            {platforms.map(platform => <option key={platform} value={platform}>{platform}</option>)}
           </select>
         </div>
 
-        {advanced && <button
-          type="button"
-          onClick={exportCsv}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white"
-        >
-          <Download className="h-3.5 w-3.5" /> {t("customer.text.267")}
-        </button>}
-      </div>
-
-      {/* KPI Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          { label: t("customer.text.268"), value: formatNumber(totals.impressions), color: "text-violet-400" },
-          { label: t("customer.text.269"), value: formatNumber(totals.reach), color: "text-cyan-400" },
-          { label: t("customer.text.270"), value: engagementRate, color: "text-emerald-400" },
-          { label: t("customer.text.271"), value: formatNumber(totals.clicks), color: "text-amber-400" },
-        ].map((card) => (
-          <div key={card.label} className="surface-card rounded-3xl p-5">
-            <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              {card.label}
-            </div>
-            <div className={`mt-2 text-3xl font-extrabold ${card.color}`}>{card.value}</div>
+        {metricKeys.length > 0 ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {metricKeys.map(key => {
+              const rows = visibleSnapshots.filter(({ snapshot }) => snapshot.metrics[key] !== undefined);
+              const total = rows.reduce((sum, { snapshot }) => sum + snapshot.metrics[key], 0);
+              return (
+                <article key={key} className="elevated-card rounded-2xl p-4">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{displayMetric(key)}</h3>
+                  <p className="mt-1 text-2xl font-extrabold">{formatNumber(total)}</p>
+                  <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                    {t("customer.analytics.availableOn", { count: formatNumber(rows.length) })}
+                  </p>
+                </article>
+              );
+            })}
           </div>
-        ))}
-      </div>
-
-      {/* Grounded AI Recommendation */}
-      {advanced && rankedTypes.length > 0 && (
-        <div className="surface-card rounded-3xl border border-cyan-500/30 p-6">
-          <div className="flex items-center gap-2 text-cyan-400">
-            <Sparkles className="h-5 w-5" />
-            <h2 className="text-base font-extrabold text-[var(--text-primary)]">
-              {t("customer.text.272")}
-            </h2>
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-            {t("customer.text.273")}{" "}
-            <strong className="text-[var(--text-primary)]">{displayPostType(rankedTypes[0].type)}</strong>{" "}
-            {t("customer.text.274")}{" "}
-            <strong className="text-emerald-400">{formatNumber(rankedTypes[0].rate, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</strong>
-            {rankedTypes[1]
-              ? t("customer.comparedTo", { rate: formatNumber(rankedTypes[1].rate, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), type: displayPostType(rankedTypes[1].type) })
-              : ""}
-            {t("customer.text.275")}
+        ) : (
+          <p className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-5 text-sm text-[var(--text-secondary)]">
+            {channels.length ? t("customer.analytics.noMetrics") : t("customer.analytics.noChannels")}
           </p>
-        </div>
-      )}
+        )}
 
-      {/* Visual Chart + Performance Table */}
-      <div className="surface-card rounded-3xl p-6">
-        <div className="flex items-center gap-2">
-          <BarChart3 className="h-5 w-5 text-violet-400" />
-          <h3 className="text-base font-extrabold">{t("customer.text.276")}</h3>
-        </div>
-
-        <div className="mt-6 grid h-48 grid-cols-5 items-end gap-3 border-b border-[var(--border-subtle)] pb-3 sm:grid-cols-10">
-          {filtered.map((row) => {
-            const pct = Math.max(12, Math.round((row.impressions / maxImp) * 100));
-            return (
-              <div key={row.id} className="flex h-full flex-col items-center justify-end">
-                <div
-                  className="w-full max-w-[30px] rounded-t-lg bg-gradient-to-t from-violet-600 to-cyan-400"
-                  style={{ height: `${pct}%` }}
-                  title={t("customer.chartImpressions", { date: displayDate(row.dateLabel), platform: row.platform, count: formatNumber(row.impressions) })}
-                />
-                <span className="mt-2 text-[10px] font-semibold uppercase text-[var(--text-muted)]">
-                  {row.platform}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="mt-6 overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[var(--border-subtle)] text-[11px] uppercase text-[var(--text-muted)]">
-                <th className="py-2.5 pr-4">{t("customer.text.277")}</th>
-                <th className="py-2.5 pr-4">{t("customer.text.278")}</th>
-                <th className="py-2.5 pr-4">{t("customer.text.279")}</th>
-                <th className="py-2.5 pr-4">{t("customer.text.280")}</th>
-                <th className="py-2.5 pr-4">{t("customer.text.281")}</th>
-                <th className="py-2.5 pr-4">{t("customer.text.282")}</th>
-                <th className="py-2.5">{t("customer.text.283")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {filtered.map((r) => (
-                <tr key={r.id}>
-                  <td className="py-3 pr-4 font-semibold">{displayDate(r.dateLabel)}</td>
-                  <td className="py-3 pr-4 uppercase text-cyan-400">{r.platform}</td>
-                  <td className="py-3 pr-4">{displayPostType(r.postType)}</td>
-                  <td className="py-3 pr-4 font-bold">{formatNumber(r.impressions)}</td>
-                  <td className="py-3 pr-4 text-emerald-400">{formatNumber(r.engagements)}</td>
-                  <td className="py-3 pr-4">{formatNumber(r.clicks)}</td>
-                  <td className="py-3">{formatNumber(r.followers)}</td>
+        {visibleChannels.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
+                  <th className="py-2.5 pr-4">{t("customer.analytics.channel")}</th>
+                  {metricKeys.map(key => <th key={key} className="py-2.5 pr-4">{displayMetric(key)}</th>)}
+                  <th className="py-2.5">{t("customer.analytics.lastCaptured")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {visibleChannels.map(channel => {
+                  const snapshot = latestSnapshots.get(channel.id);
+                  return (
+                    <tr key={channel.id}>
+                      <td className="py-3 pr-4">
+                        <div className="font-bold">{channel.accountName}</div>
+                        <div className="text-[10px] uppercase text-[var(--text-muted)]">
+                          {channel.platform}{channel.handle ? ` · ${channel.handle}` : ""}
+                        </div>
+                      </td>
+                      {metricKeys.map(key => (
+                        <td key={key} className="py-3 pr-4 font-semibold">
+                          {snapshot?.metrics[key] === undefined ? "—" : formatNumber(snapshot.metrics[key])}
+                        </td>
+                      ))}
+                      <td className="py-3 text-[var(--text-secondary)]">
+                        {snapshot ? displayDate(snapshot.day) : t("customer.analytics.notSynced")}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {visibleSnapshots.map(({ channel, snapshot }) => (
+          <details key={snapshot.id} className="rounded-xl border border-[var(--border-subtle)] px-4 py-3 text-xs">
+            <summary className="cursor-pointer font-semibold">
+              {t("customer.analytics.coverageFor", { channel: channel.accountName })} · {displayDate(snapshot.day)}
+            </summary>
+            <p className="mt-2 leading-relaxed text-[var(--text-secondary)]">{snapshot.coverage}</p>
+            {snapshot.unavailableMetrics.length > 0 && (
+              <p className="mt-2 text-[var(--text-muted)]">
+                {t("customer.analytics.notAvailable")}: {snapshot.unavailableMetrics.map(displayMetric).join(", ")}
+              </p>
+            )}
+          </details>
+        ))}
+
+        {statuses.filter(status => status.analyticsMessage && visibleChannels.some(channel => channel.id === status.socialAccountId)).map(status => (
+          <p key={status.socialAccountId} className="text-xs text-amber-400">
+            {t("customer.analytics.syncIssue", {
+              channel: channels.find(channel => channel.id === status.socialAccountId)?.accountName ?? String(status.socialAccountId),
+              message: status.analyticsMessage!,
+            })}
+          </p>
+        ))}
+      </section>
+
+      <section className="surface-card space-y-4 rounded-3xl p-6">
+        <div>
+          <h2 className="text-base font-extrabold">{t("customer.analytics.postPerformance")}</h2>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("customer.analytics.postCoverageNote")}</p>
         </div>
-      </div>
+        {recentPublications.length ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
+                  <th className="py-2.5 pr-4">{t("customer.analytics.post")}</th>
+                  <th className="py-2.5 pr-4">{t("customer.analytics.channel")}</th>
+                  <th className="py-2.5 pr-4">{t("customer.analytics.publishedAt")}</th>
+                  <th className="py-2.5">{t("customer.analytics.deliveryStatus")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {recentPublications.map(row => (
+                  <tr key={row.id}>
+                    <td className="py-3 pr-4">
+                      <Link href={`/app/posts?postId=${row.postId}`} className="font-semibold text-cyan-400 hover:underline">{row.title}</Link>
+                      <div className="text-[10px] text-[var(--text-muted)]">{displayPostType(row.contentType)}</div>
+                      {row.errorMessage && ["failed", "blocked", "uncertain"].includes(row.status) && <div className="mt-1 text-[10px] text-rose-400">{row.errorMessage}</div>}
+                    </td>
+                    <td className="py-3 pr-4 uppercase">{row.platform}</td>
+                    <td className="py-3 pr-4">{formatDate(new Date(row.date), { dateStyle: "medium" })}</td>
+                    <td className="py-3">{displayStatus(row.status)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-5 text-sm text-[var(--text-secondary)]">
+            {t("customer.analytics.noPublishedPosts")}
+          </p>
+        )}
+      </section>
+
+      {snapshots.length > 0 && (
+        <section className="surface-card space-y-4 rounded-3xl p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold">{t("customer.analytics.historicalSnapshots")}</h2>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("customer.analytics.historicalNote")}</p>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              {t("customer.analytics.filterContentType")}
+              <select value={postTypeFilter} onChange={event => setPostTypeFilter(event.target.value)} className="elevated-card rounded-xl px-3 py-2">
+                <option value="all">{t("customer.text.261")}</option>
+                {historicalTypes.map(type => <option key={type} value={type}>{displayPostType(type)}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
+                  <th className="py-2.5 pr-4">{t("customer.text.277")}</th>
+                  <th className="py-2.5 pr-4">{t("customer.text.278")}</th>
+                  <th className="py-2.5 pr-4">{t("customer.text.279")}</th>
+                  <th className="py-2.5 pr-4">{t("customer.text.280")}</th>
+                  <th className="py-2.5 pr-4">{t("customer.text.281")}</th>
+                  <th className="py-2.5 pr-4">{t("customer.text.282")}</th>
+                  <th className="py-2.5">{t("customer.text.283")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {filteredHistorical.map(row => (
+                  <tr key={row.id}>
+                    <td className="py-3 pr-4">{displayDate(row.dateLabel)}</td>
+                    <td className="py-3 pr-4 uppercase">{row.platform}</td>
+                    <td className="py-3 pr-4">{displayPostType(row.postType)}</td>
+                    <td className="py-3 pr-4">{formatNumber(row.impressions)}</td>
+                    <td className="py-3 pr-4">{formatNumber(row.engagements)}</td>
+                    <td className="py-3 pr-4">{formatNumber(row.clicks)}</td>
+                    <td className="py-3">{formatNumber(row.followers)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

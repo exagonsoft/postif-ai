@@ -225,7 +225,9 @@ test("YouTube requires explicit private visibility and made-for-kids declaration
 });
 
 test("TikTok uses only creator-returned privacy levels and requires an explicit AI declaration", async () => {
-  const view = await mount({ selection: selection("tiktok") });
+  const pending = selection("tiktok");
+  pending.destinations[0].permissions = ["user.info.basic", "video.publish"];
+  const view = await mount({ selection: pending });
   try {
     await act(async () => view.container.querySelector('input[type="radio"]').click());
     const [privacy, declaration] = view.container.querySelectorAll("select");
@@ -239,6 +241,20 @@ test("TikTok uses only creator-returned privacy levels and requires an explicit 
     assert.ok(!Object.hasOwn(view.requests[0].body, "madeForKids"));
     assert.equal(view.navigation.length, 0, "Failed selections must keep the ticket and must not report success.");
     assert.equal(globalThis.__socialToasts.length, 0);
+  } finally { await view.close(); }
+});
+
+test("TikTok upload-only selection does not invent a privacy setting or AI declaration", async () => {
+  const pending = selection("tiktok");
+  pending.destinations[0].permissions = ["user.info.basic", "video.upload"];
+  delete pending.destinations[0].privacyLevels;
+  const view = await mount({ selection: pending });
+  try {
+    await act(async () => view.container.querySelector('input[type="radio"]').click());
+    assert.equal(view.container.querySelectorAll("select").length, 0);
+    assert.equal(button(view.container, "social.managed.confirm").disabled, false);
+    await act(async () => view.container.querySelector("form").dispatchEvent(new view.dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.deepEqual(view.requests[0].body, { ticket: "one-use-opaque-ticket", destinationId: "real-provider-destination" });
   } finally { await view.close(); }
 });
 
@@ -279,8 +295,13 @@ test("legacy credential forms stay collapsed; existing account actions and local
     assert.ok(advanced.querySelector('input[type="password"]'));
     assert.ok(view.container.querySelector('[data-managed-provider="youtube"] button').textContent.includes(text("social.managed.reconnect")));
     assert.equal(view.container.querySelector('[data-managed-provider="youtube"] a').getAttribute("href"), "#social-account-42");
+    const accountsList = view.container.querySelector("#connected-social-accounts");
+    assert.ok(accountsList);
+    assert.equal(accountsList.open, false);
+    assert.equal(accountsList.querySelector("summary").textContent, translate("en", "social.managed.accountCount", { count: "1" }));
     const accountCard = view.container.querySelector("#social-account-42");
     assert.equal(accountCard.querySelectorAll("button").length, 3);
+    assert.equal(accountCard.closest("details"), accountsList);
     assert.equal(accountCard.querySelector('input[type="checkbox"]').checked, false);
     globalThis.fetch = async (url, init) => {
       view.requests.push({ url, body: JSON.parse(init.body) });
@@ -300,11 +321,12 @@ test("provider revocation is explicit, warned, and offered only for documented m
   try {
     for (const id of [1, 2]) {
       const card = view.container.querySelector(`#social-account-${id}`);
-      assert.equal(card.querySelector('input[type="checkbox"]').checked, false);
-      assert.ok(card.textContent.includes(text("social.managed.revocationWarning")));
+      assert.equal(card.closest("details").id, "connected-social-accounts");
+      assert.equal(card.closest("details").open, false);
     }
     for (const id of [3, 4, 5]) assert.equal(view.container.querySelector(`#social-account-${id} input[type="checkbox"]`), null);
     const card = view.container.querySelector("#social-account-1");
+    assert.ok(card.textContent.includes(text("social.managed.revocationWarning")));
     await act(async () => card.querySelector('input[type="checkbox"]').click());
     globalThis.fetch = async (url, init) => {
       view.requests.push({ url, body: JSON.parse(init.body) });

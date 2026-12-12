@@ -51,6 +51,10 @@ async function renew(account: SocialAccountsDocument, deadline: number) {
     if (account.platform === "facebook") throw new SocialProviderError("Facebook Page tokens do not support a generic refresh grant. Reissue using your own Meta app.", 422);
     updated = await exchangeSocialToken(account.platform as SocialPlatform, credentials, { refresh: true }, deadline);
   }
+  const tiktokScopes = account.platform === "tiktok" && credentials.oauthMode === "managed" ? updated.grantedScopes : undefined;
+  const tiktokNeedsReview = account.platform === "tiktok" && credentials.oauthMode === "managed" &&
+    (!tiktokScopes?.includes("user.info.basic") || !tiktokScopes.some(scope => scope === "video.publish" || scope === "video.upload"));
+  const tiktokPermissions = account.platform === "tiktok" && credentials.oauthMode === "managed" ? { permissions: tiktokScopes ?? [] } : {};
   // The refresh grant is account-bound. Preserve all publishing declarations and the configured API version.
   await db.transaction(async tx => {
     const [current] = await tx.find(socialAccounts, { id: account.id, workspaceId: account.workspaceId }, { lock: true });
@@ -61,12 +65,16 @@ async function renew(account: SocialAccountsDocument, deadline: number) {
     try { await assertSocialConnectCapacity(account.workspaceId, current.id, tx); }
     catch (error) {
       if (!(error instanceof SocialProviderError) || error.status !== 403) throw error;
-      await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { lastError: "Credentials renewed; channel remains inactive because the plan channel limit is reached." });
+      await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { ...tiktokPermissions, lastError: "Credentials renewed; channel remains inactive because the plan channel limit is reached." });
       return;
     }
-    await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { status: "connected", lastError: null, lastSyncAt: new Date() });
+    await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { ...tiktokPermissions,
+      status: tiktokNeedsReview ? "needs_review" : "connected",
+      lastError: tiktokNeedsReview ? "TikTok did not confirm the required permissions. Reconnect this account." : null, lastSyncAt: new Date() });
   });
-  await saveStatus(account, { renewalStatus: "renewed", renewalMessage: null, renewAfter: new Date(Date.now() + 3600000) });
+  await saveStatus(account, { renewalStatus: tiktokNeedsReview ? "action_needed" : "renewed",
+    renewalMessage: tiktokNeedsReview ? "TikTok rotated the token but did not confirm the required permissions. Reconnect this account." : null,
+    renewAfter: new Date(Date.now() + 3600000) });
 }
 async function eligible(account: SocialAccountsDocument) {
   const { plan } = await getWorkspaceEntitlements(account.workspaceId);

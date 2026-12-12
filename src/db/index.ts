@@ -1,6 +1,6 @@
 import { MongoClient, type ClientSession, type Document, type Sort } from "mongodb";
 import type { CollectionModel } from "./model";
-import { collections } from "./schema";
+import { collections, featureFlags } from "./schema";
 import { Increment } from "./filters";
 const cache = globalThis as typeof globalThis & { postifMongo?: Promise<MongoClient> };
 export function getMongoClient() {
@@ -176,6 +176,13 @@ export async function initializeDatabase() {
       await database.collection<{ _id: string; value: number }>("_counters").updateOne({ _id: model.name }, { $max: { value: latest?.id || 0 } }, { upsert: true });
     }
   }
+  await db.upsert(featureFlags, "key", {
+    key: "conversations_m1",
+    name: "Conversations & AI Automation (Milestone 1)",
+    description: "Enables the opt-in Conversations workspace module. Provider messaging remains unavailable until separately implemented and approved.",
+    enabled: false,
+    updatedAt: new Date(),
+  }, {});
   await database.collection("sessions").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await database.collection("account_tokens").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await database.collection("social_oauth_attempts").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });

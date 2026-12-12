@@ -1,6 +1,10 @@
 import "./register-ts.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, rmdir } from "node:fs/promises";
 import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
 if (process.env.MONGO_TEST_DATABASE !== "true") throw new Error("Run through the isolated MongoDB test runner.");
 const s3Mock = process.env.TEST_STORAGE_PROVIDER === "s3" ? await import("./fixtures/mock-s3.mjs") : null;
 
@@ -19,6 +23,7 @@ const { GET: jobsResponse } = await import("../src/app/api/jobs/route.ts");
 const { POST: jobsAction } = await import("../src/app/api/jobs/route.ts");
 const { POST: postsAction } = await import("../src/app/api/posts/route.ts");
 const { GET: mediaDownload } = await import("../src/app/api/media/[id]/publish/route.ts");
+const { GET: tiktokMediaDownload } = await import("../src/app/api/media/tiktok/[id]/route.ts");
 const { processDuePosts, processImmediatePost } = await import("../src/lib/publishing-worker.ts");
 const { savePost } = await import("../src/lib/post-workflow.ts");
 const { nextScheduleSlot } = await import("../src/lib/schedule-slots.ts");
@@ -26,6 +31,9 @@ const { storeMedia, deleteMedia } = await import("../src/lib/media-storage.ts");
 const { publishingMediaUrl, verifyPublishingMedia } = await import("../src/lib/publishing-media.ts");
 const { transformPostText, generateWeeklyPlan } = await import("../src/lib/ai-engine.ts");
 const { validateRuntimeConfig } = await import("../src/lib/runtime-config.ts");
+const { resolveFfmpegPath } = await import("../src/lib/ffmpeg-path.ts");
+const { issueTikTokCreatorProof, validateTikTokConsent } = await import("../src/lib/tiktok-post-options.ts");
+const { verifyTikTokMedia } = await import("../src/lib/tiktok-media.ts");
 process.env.APP_URL = "https://publishing.example.test";
 process.env.OPENAI_API_KEY = "isolated-openai-token";
 const originalFetch = globalThis.fetch;
@@ -105,10 +113,17 @@ globalThis.fetch = async (input, options = {}) => {
   if (url.pathname === "/upload/customer-session") return reply({ id: "confirmed-youtube-video" }, 201);
   if (url.pathname === "/youtube/v3/videos") return rejectYouTubeStatus ? reply({ error: "expired token" }, 401) : transientYouTubeStatus ? reply({ error: "unavailable" }, 503) : reply({ items: [{ id: "confirmed-youtube-video", status: { uploadStatus: "processed", privacyStatus: "private" }, processingDetails: { processingStatus: "succeeded" } }] });
   if (url.pathname === "/v2/user/info/") return reply({ data: { user: { open_id: "tiktok-user", display_name: "Verified TikTok" } }, error: { code: "ok" } });
-  if (url.pathname === "/v2/post/publish/creator_info/query/") return reply({ data: { creator_username: "verified-tiktok", privacy_level_options: ["SELF_ONLY"], comment_disabled: true, duet_disabled: true, stitch_disabled: true }, error: { code: "ok" } });
+  if (url.pathname === "/v2/post/publish/creator_info/query/") return reply({ data: { creator_username: "verified-tiktok", creator_nickname: "Verified TikTok", privacy_level_options: ["SELF_ONLY"], comment_disabled: true, duet_disabled: true, stitch_disabled: true, max_video_post_duration_sec: 300 }, error: { code: "ok" } });
   if (url.pathname === "/v2/post/publish/video/init/") {
     assert.equal(body.post_info.privacy_level, "SELF_ONLY");
-    assert.equal(body.source_info.source, "FILE_UPLOAD");
+    assert.equal(body.source_info.source, "PULL_FROM_URL");
+    const source = new URL(body.source_info.video_url);
+    assert.ok(verifyTikTokMedia(workspace.id, Number(source.pathname.split("/").at(-1)), Number(source.searchParams.get("expires")), source.searchParams.get("signature")));
+    const delivered = await tiktokMediaDownload(new Request(source), { params: Promise.resolve({ id: source.pathname.split("/").at(-1) }) });
+    assert.equal(delivered.status, 200);
+    assert.equal(delivered.headers.get("location"), null);
+    assert.equal(delivered.headers.get("content-type"), "video/mp4");
+    assert.ok((await delivered.arrayBuffer()).byteLength > 0);
     assert.equal(body.post_info.is_aigc, expectedTikTokAi);
     return reply({ data: { publish_id: "tiktok-operation", upload_url: "https://open-upload.tiktokapis.com/customer-upload" }, error: { code: "ok" } });
   }
@@ -123,6 +138,13 @@ async function socialRequest(body) {
 async function duePost(brandId, platform, title, mediaIds = []) {
   const scheduledAt = new Date(Date.now() - 60000);
   const [post] = await db.insert(schema.posts, { workspaceId: workspace.id, brandId, title, baseContent: title, platforms: [platform], status: "scheduled", scheduledAt, requiresApproval: false, notifyOnPublish: false, mediaIds });
+  if (platform === "tiktok") {
+    const [account] = await db.find(schema.socialAccounts, { workspaceId: workspace.id, brandId, platform });
+    const assets = await db.find(schema.mediaAssets, { workspaceId: workspace.id, id: { $in: mediaIds } });
+    const creatorProof = issueTikTokCreatorProof({ workspaceId: workspace.id, brandId, userId: user.id, accountId: account.id, externalAccountId: "tiktok-user", mode: "direct", creatorUsername: "verified-tiktok", creatorNickname: "Verified TikTok", privacyLevelOptions: ["SELF_ONLY"], commentDisabled: true, duetDisabled: true, stitchDisabled: true, maxVideoPostDurationSec: 300, duration: 2 }, mediaIds, assets);
+    const tiktokOptions = validateTikTokConsent(post, { id: account.id, externalAccountId: "tiktok-user" }, assets, user.id, { mode: "direct", accountId: account.id, privacyLevel: "SELF_ONLY", allowComment: false, allowDuet: false, allowStitch: false, brandOrganic: false, brandContent: false, aiGenerated: assets.some(asset => !!asset.generationStartedAt), consent: true, creatorProof });
+    await db.update(schema.posts, { id: post.id }, { tiktokOptions });
+  }
   const [job] = await db.insert(schema.publishingJobs, { workspaceId: workspace.id, postId: post.id, platform, scheduledFor: scheduledAt, idempotencyKey: crypto.randomUUID() });
   return { post, job };
 }
@@ -172,21 +194,36 @@ try {
     assert.equal((await action(uploadedId)).status, 200);
     assert.equal((await db.find(schema.mediaAssets, { id: uploadedId })).length, 0);
     assert.equal(s3Mock.objects.size, 0);
-    const originalInsert = db.insert;
-    db.insert = async function (model, ...args) {
-      if (model === schema.mediaAssets) throw new Error("Isolated persistence failure");
-      return originalInsert.call(this, model, ...args);
+    const originalTransaction = db.transaction;
+    db.transaction = async function (callback) {
+      return originalTransaction.call(this, async tx => {
+        const originalInsert = tx.insert;
+        tx.insert = async function (model, ...args) {
+          if (model === schema.mediaAssets) throw new Error("Isolated persistence failure");
+          return originalInsert.call(this, model, ...args);
+        };
+        return callback(tx);
+      });
     };
     try {
       assert.equal((await upload(new Request("https://publishing.example.test/api/media/upload", { method: "POST", body: png }))).status, 500);
       assert.equal(s3Mock.objects.size, 0, "A failed database write must clean up the uploaded S3 object");
-    } finally { db.insert = originalInsert; }
+    } finally { db.transaction = originalTransaction; }
     console.log("Mocked S3 API checks passed: upload metadata, MIME sniffing, private download redirect, tenant/role isolation, attached-object protection, retryable deletion, and database failure cleanup.");
   }
   const storedImage = await storeMedia(png, workspace.id); storedFiles.push(storedImage);
   const storedVideo = await storeMedia(Buffer.from("000000186674797069736f6d0000000069736f6d", "hex"), workspace.id); storedFiles.push(storedVideo);
+  const fixtureDirectory = await mkdtemp(path.join(tmpdir(), "postif-tiktok-social-test-"));
+  const fixturePath = path.join(fixtureDirectory, "video.mp4");
+  let storedTikTok;
+  try {
+    execFileSync(resolveFfmpegPath(), ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=32x32:r=10", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", fixturePath], { timeout: 15000 });
+    storedTikTok = await storeMedia(await readFile(fixturePath), workspace.id);
+    storedFiles.push(storedTikTok);
+  } finally { await rm(fixturePath, { force: true }); await rmdir(fixtureDirectory); }
   const [image] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "Image", url: "", ...storedImage });
   const [video] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "Video", url: "", ...storedVideo });
+  const [tiktokVideo] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "TikTok video", url: "", ...storedTikTok });
   const downloadUrl = new URL(publishingMediaUrl(image.id, "jpeg"));
   const download = await mediaDownload(new Request(downloadUrl), { params: Promise.resolve({ id: String(image.id) }) });
   assert.equal(download.status, 200); assert.equal(download.headers.get("Content-Type"), "image/jpeg");
@@ -207,7 +244,11 @@ try {
     assert.equal(JSON.parse(decryptSecret(credential.encryptedCredentials)).accessToken, accessToken);
     assert.equal(account.followersCount, 0);
     assert.deepEqual(account.permissions, [], "Read-only identity checks must not invent granted permissions");
-    const { post, job } = await duePost(brand.id, platform, `Verified ${platform} post`, ["instagram", "pinterest"].includes(platform) ? [image.id] : ["youtube", "tiktok"].includes(platform) ? [video.id] : []);
+    if (platform === "tiktok") {
+      const verifiedCredentials = { ...JSON.parse(decryptSecret(credential.encryptedCredentials)), grantedScopes: ["user.info.basic", "video.publish"] };
+      await db.update(schema.socialCredentials, { socialAccountId: account.id }, { encryptedCredentials: encryptSecret(JSON.stringify(verifiedCredentials)) });
+    }
+    const { post, job } = await duePost(brand.id, platform, `Verified ${platform} post`, ["instagram", "pinterest"].includes(platform) ? [image.id] : platform === "tiktok" ? [tiktokVideo.id] : platform === "youtube" ? [video.id] : []);
     await Promise.all([processDuePosts(workspace.id), processDuePosts(workspace.id)]);
     let [persisted] = await db.find(schema.publishingJobs, { id: job.id });
     if (persisted.status === "processing") {
@@ -218,7 +259,8 @@ try {
       [persisted] = await db.find(schema.publishingJobs, { id: job.id });
     }
     assert.equal(persisted.status, "completed", `${platform}: ${persisted.errorMessage}`);
-    assert.ok(persisted.externalPostId);
+    if (platform === "tiktok") assert.equal(persisted.externalPostId, null);
+    else assert.ok(persisted.externalPostId);
     assert.equal((await db.find(schema.posts, { id: post.id }))[0].status, "published");
   }
   assert.equal(xWrites, 1, "Concurrent workers must not create duplicate posts");
@@ -249,10 +291,11 @@ try {
   assert.equal(immediate.post.status, "published");
   assert.equal(immediate.publishing[0].status, "completed");
   assert.equal(providerCalls, beforeImmediate + 1, "The request sends directly without a worker");
-  const review = await (await postRequest({ ...immediateInput, requiresApproval: true })).json();
-  assert.equal(review.post.status, "pending_approval");
-  assert.equal(review.post.scheduledAt, null);
-  assert.equal((await db.find(schema.publishingJobs, { postId: review.post.id })).length, 0);
+  const beforeReviewOverride = providerCalls;
+  const reviewOverride = await (await postRequest({ ...immediateInput, requiresApproval: true })).json();
+  assert.equal(reviewOverride.post.status, "published", "Explicit Publish Now bypasses review workflow");
+  assert.equal(reviewOverride.publishing[0].status, "completed");
+  assert.equal(providerCalls, beforeReviewOverride + 1);
   const future = await (await postRequest({ ...immediateInput, status: "scheduled", scheduledAt: nextScheduleSlot(new Date(Date.now() + 86400000), "UTC").toISOString() })).json();
   assert.equal(future.post.status, "scheduled");
   assert.equal((await db.find(schema.publishingJobs, { postId: future.post.id }))[0].status, "queued");
@@ -270,6 +313,16 @@ try {
   rejectFacebookPost = false;
   await jobRequest({ action: "retry", jobId: failedJob.id });
   assert.equal((await db.find(schema.posts, { id: failedImmediate.post.id }))[0].status, "published", "Explicit retry of a definite failure sends without the worker");
+  rejectFacebookPost = true;
+  const partialFailure = await (await postRequest({ ...immediateInput, title: "Mixed success and failure", platforms: ["facebook", "x"] })).json();
+  rejectFacebookPost = false;
+  assert.deepEqual(partialFailure.publishing.map(job => job.status), ["failed", "completed"]);
+  assert.equal(partialFailure.post.status, "failed", "A completed channel must not leave the failed post stuck in publishing");
+  const mixedFailureJobs = await db.find(schema.publishingJobs, { postId: partialFailure.post.id });
+  assert.equal(mixedFailureJobs.find(job => job.status === "failed").errorMessage !== null, true);
+  const [mixedFailedJob] = mixedFailureJobs.filter(job => job.status === "failed");
+  await jobRequest({ action: "retry", jobId: mixedFailedJob.id });
+  assert.equal((await db.find(schema.posts, { id: partialFailure.post.id }))[0].status, "published", "A failed channel can be retried after another channel succeeded");
   const context = { workspaceId: workspace.id, userId: user.id, email: user.email, role: "owner", brandId: brand.id };
   const concurrent = await savePost(context, { ...immediateInput, title: "Concurrent immediate", baseContent: "Concurrent immediate", platforms: ["x"] });
   const beforeX = xWrites;
@@ -285,6 +338,8 @@ try {
   globalThis.postifTestAuth.workspace = workspace;
   globalThis.postifTestAuth.memberRole = "viewer";
   assert.equal((await jobRequest({ action: "check_immediate", jobId: asyncJob.id })).status, 403);
+  globalThis.postifTestAuth.memberRole = "editor";
+  assert.equal((await jobRequest({ action: "check_immediate", jobId: asyncJob.id })).status, 200);
   globalThis.postifTestAuth.memberRole = "owner";
   await db.update(schema.publishingJobs, { id: asyncJob.id }, { nextCheckAt: new Date(0) });
   const beforeSweep = providerCalls;
@@ -368,12 +423,27 @@ try {
   assert.equal(youtubeUploads, previousUploads, "Losing polling access must not permit uploading the same video again");
   rejectYouTubeStatus = false;
   expectedTikTokAi = true;
-  const [generatedVideo] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "Generated video", url: "", ...storedVideo, generationStartedAt: new Date() });
+  const [generatedVideo] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "Generated video", url: "", ...storedTikTok, generationStartedAt: new Date() });
   const generatedTikTok = await duePost(brand.id, "tiktok", "Generated media declaration", [generatedVideo.id]);
   await processDuePosts(workspace.id);
   await db.update(schema.publishingJobs, { id: generatedTikTok.job.id }, { nextCheckAt: new Date(0) });
   await processDuePosts(workspace.id);
   assert.equal((await db.find(schema.publishingJobs, { id: generatedTikTok.job.id }))[0].status, "completed");
+  expectedTikTokAi = false;
+  const [secondTikTok] = await db.insert(schema.socialAccounts, { workspaceId: workspace.id, brandId: brand.id, platform: "tiktok", accountName: "Second TikTok", handle: "@second", status: "connected" });
+  const [firstTikTokCredential] = await db.find(schema.socialCredentials, { workspaceId: workspace.id, socialAccountId: accountIds.tiktok });
+  await db.insert(schema.socialCredentials, { workspaceId: workspace.id, socialAccountId: secondTikTok.id, encryptedCredentials: firstTikTokCredential.encryptedCredentials, expiresAt: null });
+  const selectedPost = await duePost(brand.id, "tiktok", "Selected TikTok account", [tiktokVideo.id]);
+  const proof = issueTikTokCreatorProof({ workspaceId: workspace.id, brandId: brand.id, userId: user.id, accountId: secondTikTok.id, externalAccountId: "tiktok-user", mode: "direct", creatorUsername: "verified-tiktok", creatorNickname: "Verified TikTok", privacyLevelOptions: ["SELF_ONLY"], commentDisabled: true, duetDisabled: true, stitchDisabled: true, maxVideoPostDurationSec: 300, duration: 2 }, [tiktokVideo.id], [tiktokVideo]);
+  const selectedOptions = validateTikTokConsent(selectedPost.post, { id: secondTikTok.id, externalAccountId: "tiktok-user" }, [tiktokVideo], user.id, { mode: "direct", accountId: secondTikTok.id, privacyLevel: "SELF_ONLY", allowComment: false, allowDuet: false, allowStitch: false, brandOrganic: false, brandContent: false, aiGenerated: false, consent: true, creatorProof: proof });
+  await db.update(schema.posts, { id: selectedPost.post.id }, { tiktokOptions: selectedOptions });
+  await processDuePosts(workspace.id);
+  const [selectedJob] = await db.find(schema.publishingJobs, { id: selectedPost.job.id });
+  assert.equal(selectedJob.status, "processing");
+  assert.equal(selectedJob.socialAccountId, secondTikTok.id, "Publish using the consented account when multiple accounts match");
+  await db.update(schema.publishingJobs, { id: selectedJob.id }, { nextCheckAt: new Date(0) });
+  await processDuePosts(workspace.id);
+  assert.equal((await db.find(schema.publishingJobs, { id: selectedJob.id }))[0].status, "completed");
   const beforeDenied = providerCalls;
   globalThis.postifTestAuth.memberRole = "viewer";
   assert.equal((await socialRequest({ action: "connect", platform: "x", credentials: { accessToken: "unauthorized-token" } })).status, 403);

@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { brands, posts, socialAccounts, publishingJobs, workspaces, type PostsDocument } from "@/db/schema";
+import { brands, posts, socialAccounts, publishingJobs, workspaces, featureFlags, type PostsDocument } from "@/db/schema";
 import { billingSubscriptions } from "@/db/billing-schema";
 import { publishingReservations } from "@/db/entitlement-schema";
 import { getFreePlan } from "./billing-catalog";
@@ -28,7 +28,21 @@ export async function getWorkspaceEntitlements(workspaceId: number, connection: 
       planning: plan.autopilotEnabled,
       advancedAnalytics: plan.advancedAnalytics,
     },
+    conversationLimits: plan.conversationLimits ?? {
+      contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0,
+    },
   };
+}
+
+export async function assertConversationsEnabled(workspaceId: number, connection: Connection = db) {
+  const [flag] = await connection.find(featureFlags, { key: "conversations_m1", enabled: true }, { limit: 1 });
+  if (!flag) throw new WorkflowError("Conversations is not enabled for this deployment.", 403);
+  const entitlement = await getWorkspaceEntitlements(workspaceId, connection);
+  const limits = entitlement.conversationLimits;
+  if (!limits.contacts && !limits.activeAgents && !limits.publishedAutomations && !limits.monthlyAutomatedConversations && !limits.inboxSeats) {
+    throw new WorkflowError("Conversations is not included in this workspace's current plan.", 403);
+  }
+  return { ...entitlement, limits };
 }
 
 export async function assertFeature(workspaceId: number, feature: "campaigns" | "team" | "planning" | "advancedAnalytics", connection: Connection = db) {

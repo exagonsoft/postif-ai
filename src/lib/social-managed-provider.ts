@@ -37,7 +37,7 @@ export function managedScopes(platform: SocialPlatform, analytics: boolean, orga
     case "x": return ["tweet.read", "tweet.write", "users.read", "media.write", "offline.access"];
     case "youtube": return ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"];
     case "pinterest": return ["boards:read", "pins:write", "user_accounts:read", ...(analytics ? ["pins:read"] : [])];
-    case "tiktok": return ["user.info.basic", "video.publish", ...(analytics ? ["user.info.stats"] : [])];
+    case "tiktok": return ["user.info.basic", "video.publish", "video.upload", ...(analytics ? ["user.info.stats"] : [])];
     case "linkedin": return ["openid", "profile", ...(organizations ? ["w_organization_social", "r_organization_admin"] : ["w_member_social"]),
       ...(analytics ? organizations ? ["r_organization_social"] : ["r_member_postAnalytics"] : [])];
   }
@@ -45,8 +45,17 @@ export function managedScopes(platform: SocialPlatform, analytics: boolean, orga
 const identifier = z.union([z.string().regex(/^[A-Za-z0-9:_-]{1,250}$/), z.number().int().safe().nonnegative()]).transform(String);
 const scopeGrants = z.object({ data: z.array(z.object({ permission: z.string(), status: z.string() })) });
 
+export async function verifyManagedTikTokIdentity(credentials: CustomerCredentials, deadline = Date.now() + 20000) {
+  if (credentials.expiresAt && Date.parse(credentials.expiresAt) <= Date.now()) throw new SocialProviderError("The access token has expired.", 401);
+  const user = z.object({ data: z.object({ user: z.object({ open_id: identifier, display_name: z.string().min(1).max(500) }) }),
+    error: z.object({ code: z.string() }) }).parse(await providerJson("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name",
+    { headers: { Authorization: `Bearer ${credentials.accessToken}` } }, deadline));
+  if (user.error.code !== "ok" || credentials.accountId && credentials.accountId !== user.data.user.open_id) throw new ManagedSocialOAuthError("ACCOUNT_UNSUPPORTED", 403);
+  return user.data.user;
+}
+
 export async function discoverManagedDestinations(platform: SocialPlatform, settings: Omit<CustomerCredentials, "accessToken">,
-  grant: { code: string; verifier: string }, organizations: boolean, deadline = Date.now() + 20000, facebookBusiness = false): Promise<AuthorizedSocialDestination[]> {
+  grant: { code: string; verifier: string; callbackScopes?: string[] }, organizations: boolean, deadline = Date.now() + 20000, facebookBusiness = false): Promise<AuthorizedSocialDestination[]> {
   if (platform === "instagram" && settings.instagramLogin === "unified") {
     const credentials = await exchangeInstagramUnifiedToken(customerCredentials.parse({ ...settings, accessToken: "pending-authorization" }), grant.code, deadline);
     if (managedScopes("instagram", !!settings.analyticsEnabled, false).some(scope => !credentials.grantedScopes?.includes(scope))) throw new ManagedSocialOAuthError("PERMISSION_MISSING", 403);
@@ -164,18 +173,34 @@ export async function instagramAssignedAccounts(credentials: CustomerCredentials
 }
 
 async function discoverOtherDestinations(platform: Exclude<SocialPlatform, "facebook">, settings: Omit<CustomerCredentials, "accessToken">,
-  grant: { code: string; verifier: string }, organizations: boolean, deadline: number): Promise<AuthorizedSocialDestination[]> {
+  grant: { code: string; verifier: string; callbackScopes?: string[] }, organizations: boolean, deadline: number): Promise<AuthorizedSocialDestination[]> {
   const credentials = await exchangeSocialToken(platform, { ...settings, accessToken: "pending-authorization" }, grant, deadline);
   const requested = managedScopes(platform, !!settings.analyticsEnabled, organizations);
   const linkedInScopes = platform === "linkedin" ? await inspectLinkedInToken(credentials, deadline) : undefined;
-  const permissions = platform === "linkedin" ? linkedInScopes ?? credentials.grantedScopes ?? [] : platform === "threads"
+  const tiktokScopes = platform === "tiktok" && credentials.grantedScopes !== undefined
+    ? grant.callbackScopes !== undefined ? credentials.grantedScopes.filter(scope => grant.callbackScopes!.includes(scope)) : credentials.grantedScopes
+    : undefined;
+  const permissions = platform === "tiktok" ? tiktokScopes ?? [] : platform === "linkedin" ? linkedInScopes ?? credentials.grantedScopes ?? [] : platform === "threads"
     ? (await inspectThreadsToken(credentials, deadline)).scopes
-    : credentials.grantedScopes || requested;
-  const unknown = platform === "linkedin" && linkedInScopes === undefined && credentials.grantedScopes === undefined;
-  if (!unknown && requested.some(scope => !permissions.includes(scope))) throw new ManagedSocialOAuthError("PERMISSION_MISSING", 403);
+    : platform === "x" ? credentials.grantedScopes ?? [] : credentials.grantedScopes || requested;
+  const unknown = platform === "tiktok" ? tiktokScopes === undefined
+    : platform === "linkedin" && linkedInScopes === undefined && credentials.grantedScopes === undefined
+      || platform === "x" && credentials.grantedScopes === undefined;
+  const unknownPermissions = platform === "tiktok" && credentials.grantedScopes && grant.callbackScopes
+    ? requested.filter(scope => credentials.grantedScopes!.includes(scope) && !grant.callbackScopes!.includes(scope))
+    : unknown ? requested : [];
+  if (platform === "tiktok") {
+    const missing = !permissions.includes("user.info.basic") || !permissions.some(scope => scope === "video.publish" || scope === "video.upload") ||
+      settings.analyticsEnabled && !permissions.includes("user.info.stats");
+    if (unknown || missing && unknownPermissions.length) {
+      throw new ManagedSocialOAuthError("PERMISSION_UNCONFIRMED", 403);
+    }
+    if (missing) throw new ManagedSocialOAuthError("PERMISSION_MISSING", 403);
+  } else if (!unknown && requested.some(scope => !permissions.includes(scope))) throw new ManagedSocialOAuthError("PERMISSION_MISSING", 403);
+  if (platform === "x" && unknown) throw new ManagedSocialOAuthError("PERMISSION_MISSING", 403);
   const withIdentity = (id: string, name: string, handle: string, accountType: string, extra: Partial<CustomerCredentials> = {}): AuthorizedSocialDestination => ({
     id, name, handle, accountType, permissions,
-    ...(platform === "linkedin" ? { requestedPermissions: requested, unknownPermissions: unknown ? requested : [] } : {}),
+    ...(platform === "linkedin" || platform === "tiktok" ? { requestedPermissions: requested, unknownPermissions } : {}),
     credentials: customerCredentials.parse({ ...credentials, ...extra, grantedScopes: unknown ? undefined : permissions }),
   });
   const headers = { Authorization: `Bearer ${credentials.accessToken}` };
@@ -238,14 +263,15 @@ async function discoverOtherDestinations(platform: Exclude<SocialPlatform, "face
     return destinations;
   }
   if (platform === "tiktok") {
-    const user = z.object({ data: z.object({ user: z.object({ open_id: identifier, display_name: z.string().min(1).max(500) }) }),
-      error: z.object({ code: z.string() }) }).parse(await providerJson("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name", { headers }, deadline));
-    if (user.error.code !== "ok" || credentials.accountId && credentials.accountId !== user.data.user.open_id) throw new ManagedSocialOAuthError("ACCOUNT_UNSUPPORTED", 403);
+    const user = await verifyManagedTikTokIdentity(credentials, deadline);
+    if (!permissions.includes("video.publish")) {
+      return [withIdentity(user.open_id, user.display_name, user.open_id, "creator", { accountId: user.open_id })];
+    }
     const creator = z.object({ data: z.object({ creator_username: z.string().min(1).max(250), privacy_level_options: z.array(z.string()).max(20) }),
       error: z.object({ code: z.string() }) }).parse(await providerJson("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", { method: "POST",
       headers: { ...headers, "Content-Type": "application/json" }, body: "{}" }, deadline));
     if (creator.error.code !== "ok") throw new ManagedSocialOAuthError("PERMISSION_MISSING", 403);
-    const destination = withIdentity(user.data.user.open_id, user.data.user.display_name, `@${creator.data.creator_username}`, "creator", { accountId: user.data.user.open_id });
+    const destination = withIdentity(user.open_id, user.display_name, `@${creator.data.creator_username}`, "creator", { accountId: user.open_id });
     const publicPosting = managedSocialConfiguration().publicPosting.includes("tiktok");
     destination.privacyLevels = creator.data.privacy_level_options.filter(value =>
       ["SELF_ONLY", "PUBLIC_TO_EVERYONE", "FOLLOWER_OF_CREATOR", "MUTUAL_FOLLOW_FRIENDS"].includes(value) && (publicPosting || value === "SELF_ONLY"));

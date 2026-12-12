@@ -10,6 +10,9 @@ import { PulseStatusDot, SPRING_SNAPPY } from "./MotionPrimitives";
 import { SOCIAL_PLATFORM_SPECS, SocialPlatformSpec } from "@/lib/social-adapters";
 import { PlatformVariant } from "@/db/schema";
 import { PostMediaPicker, MediaPreview, PostMedia } from "./PostMediaPicker";
+import { TikTokPostControls } from "./TikTokPostControls";
+import { tiktokCaption, type TikTokPostInput } from "@/lib/tiktok-post-types";
+import { MEDIA_LANGUAGES, type MediaLanguage } from "@/lib/brand-media-brief";
 import { formatScheduleInput, scheduleToISO } from "@/lib/schedule-time";
 import { nextScheduleSlot } from "@/lib/schedule-slots";
 import { ScheduleFields } from "./ScheduleFields";
@@ -27,6 +30,7 @@ import {
   Save,
   Send,
   CalendarClock,
+  Ban,
   CheckCircle2,
   Loader2,
   Heart,
@@ -87,6 +91,7 @@ export function ContentStudioClient({
   const [brandId, setBrandId] = useState<number>(initialBrand?.id || 0);
   const [mediaIds, setMediaIds] = useState<number[]>([]);
   const [mediaAssets, setMediaAssets] = useState<PostMedia[]>([]);
+  const [tiktokSelection, setTikTokSelection] = useState<{ revision: string; options: TikTokPostInput }>();
   const [requiresApproval, setRequiresApproval] = useState(isTeamWorkspace);
   const teamReviewRequired = isTeamWorkspace && !["owner", "admin", "approver"].includes(memberRole);
   const [notifyOnPublish, setNotifyOnPublish] = useState(true);
@@ -103,7 +108,7 @@ export function ContentStudioClient({
   );
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const [tone, setTone] = useState(initialBrand?.tone || "Professional");
-  const [language, setLanguage] = useState("English");
+  const [language, setLanguage] = useState<MediaLanguage>("English");
   const [contentType, setContentType] = useState("Educational Post");
   const [length, setLength] = useState("Medium");
   const [keywords, setKeywords] = useState(initialBrand?.suggestedHashtags.join(", ") || "");
@@ -145,6 +150,11 @@ export function ContentStudioClient({
           setMediaIds((ids) => [...new Set([...ids, mediaDraft.assetId])]);
           setMediaMessage(t("customer.mediaDraft.ready"));
           setMediaDraft(null);
+          router.refresh();
+          continuePolling = false;
+        } else if (["publishing", "published", "failed"].includes(post.status)) {
+          setMediaDraft(null);
+          setMediaMessage("");
           router.refresh();
           continuePolling = false;
         } else if (post.status === "media_failed" || post.status === "cancelled") {
@@ -258,7 +268,7 @@ export function ContentStudioClient({
         const payload = JSON.stringify({
           action: "create_media_draft", brandId, title: topic.trim() || prompt.trim().slice(0, 100) || t("customer.text.386"),
           topic, baseContent: primary?.content || data.baseContent, contentType, tone, platforms: selectedPlatforms,
-          variants: data.variants, mediaIds, automaticMedia, requiresApproval, notifyOnPublish, timezone,
+          variants: data.variants, mediaIds, automaticMedia, mediaLanguage: language, requiresApproval, notifyOnPublish, timezone,
         });
         await startMediaDraft(payload);
       } else {
@@ -318,6 +328,13 @@ export function ContentStudioClient({
     }
   };
 
+  const hasTikTok = selectedPlatforms.includes("tiktok");
+  const postTitle = topic.trim() || prompt.trim().slice(0, 100) || t("customer.text.386");
+  const postBaseContent = variants[selectedPlatforms[0]]?.content || prompt;
+  const tiktokTargetKey = JSON.stringify([brandId, selectedPlatforms, mediaIds]);
+  const tiktokRevision = JSON.stringify([tiktokTargetKey, postTitle, postBaseContent, variants.tiktok?.content, variants.tiktok?.hashtags]);
+  const tiktokOptions = tiktokSelection?.revision === tiktokRevision ? tiktokSelection.options : undefined;
+
   const handleSavePost = async (
     status: "draft" | "pending_approval" | "scheduled" | "published"
   ) => {
@@ -325,6 +342,7 @@ export function ContentStudioClient({
       toast(t("customer.text.384"), t("customer.text.385"), "error");
       return;
     }
+    if (hasTikTok && status !== "draft" && (!tiktokOptions || (status !== "published" && automaticMedia))) return;
     setSaving(true);
     try {
       const primaryVariant = variants[selectedPlatforms[0]];
@@ -345,15 +363,17 @@ export function ContentStudioClient({
           requiresApproval,
           notifyOnPublish,
           mediaIds,
-          automaticMedia,
+          automaticMedia: status === "published" ? null : automaticMedia,
+          mediaLanguage: language,
           timezone,
           platforms: selectedPlatforms,
           variants,
+          ...(hasTikTok && tiktokOptions ? { tiktokOptions } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        toast(t("customer.text.387"), data.error || t("customer.text.388"), "error");
+        toast(t("customer.text.387"), data.code === "TIKTOK_OPTIONS" ? t("social.tiktok.reviewRequired") : data.error || t("customer.text.388"), "error");
         return;
       }
       const statusLabels: Record<typeof status, string> = {
@@ -363,9 +383,14 @@ export function ContentStudioClient({
         published: t("customer.status.published"),
       };
       const immediate = status === "published" && data.publishing;
-      if (immediate) setImmediateJobs(current => [...current, ...data.publishing.filter((job: ImmediatePublishingJob) => ["queued", "processing"].includes(job.status))]);
+      if (immediate) setImmediateJobs(current => [...current, ...data.publishing.filter((job: ImmediatePublishingJob) => ["queued", "processing", "blocked", "failed", "uncertain"].includes(job.status))]);
       const issue = immediate && data.publishing.find((job: { status: string }) => ["failed", "blocked", "uncertain"].includes(job.status));
       toast(statusLabels[data.post.status as typeof status] || t("customer.text.394"), data.post.status === "waiting_media" ? t("customer.text.395") : data.post.status === "pending_approval" ? (isTeamWorkspace ? t("customer.text.396") : t("customer.text.397")) : immediate ? (issue ? `${t("customer.publish.problem")} ${issue.errorMessage || ""}` : data.post.status === "published" ? t("customer.publish.confirmed") : t("customer.publish.pending")) : data.post.status === "scheduled" ? t("customer.text.569") : t("customer.text.570"), issue ? "error" : undefined);
+      if (status === "published") {
+        setMediaDraft(null);
+        setAutomaticMedia(null);
+        setMediaMessage("");
+      }
       router.refresh();
       setDraftId(data.post.id);
     } catch (error) {
@@ -497,10 +522,13 @@ export function ContentStudioClient({
             </label>
             <select
               value={language}
-              onChange={(e) => setLanguage(e.target.value)}
+              onChange={(e) => {
+                const selected = MEDIA_LANGUAGES.find(option => option === e.target.value);
+                if (selected) setLanguage(selected);
+              }}
               className="elevated-card mt-1 w-full rounded-xl px-2.5 py-2 text-xs font-semibold"
             >
-              {["English", "Spanish", "French", "German", "Portuguese"].map((lang) => (
+              {MEDIA_LANGUAGES.map((lang) => (
                 <option key={lang} value={lang}>
                   {displayLabel(lang)}
                 </option>
@@ -807,7 +835,11 @@ export function ContentStudioClient({
         {/* Scheduling & Lifecycle Action Bar */}
         <div className="surface-card rounded-3xl p-6">
           <h3 className="mb-3 font-bold">{t("customer.text.457")}</h3>
+          {hasTikTok && <div className="mb-4"><TikTokPostControls key={tiktokTargetKey} brandId={brandId} media={mediaAssets} mediaIds={mediaIds}
+            title={postTitle} caption={tiktokCaption(postBaseContent, variants.tiktok)} revision={tiktokRevision}
+            onChange={options => setTikTokSelection(options ? { revision: tiktokRevision, options } : undefined)} /></div>}
           <AutomaticMediaSettings value={automaticMedia} onChange={setAutomaticMedia} disabled={generating || !!mediaDraft || !!pendingMediaRequest} />
+          {hasTikTok && automaticMedia && <p role="status" className="mb-3 text-sm text-amber-400">{t("social.tiktok.scheduleNeedsReadyMedia")}</p>}
           <label className="mb-3 block text-sm">{isTeamWorkspace ? t("customer.text.458") : t("customer.text.459")}
             <select disabled={teamReviewRequired} value={requiresApproval ? "review" : "automatic"} onChange={event => setRequiresApproval(event.target.value === "review")} className="elevated-card mt-2 w-full rounded-xl p-3">
               <option value="automatic">{t("customer.text.460")}</option>
@@ -855,7 +887,7 @@ export function ContentStudioClient({
 
             {isTeamWorkspace && <button
               type="button"
-              disabled={saving || generating || !!mediaDraft || !!pendingMediaRequest}
+              disabled={saving || generating || !!mediaDraft || !!pendingMediaRequest || (hasTikTok && (!tiktokOptions || !!automaticMedia))}
               onClick={() => handleSavePost("pending_approval")}
               className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
             >
@@ -864,21 +896,24 @@ export function ContentStudioClient({
 
             <button
               type="button"
-              disabled={saving || generating || !!mediaDraft || !!pendingMediaRequest}
+              disabled={saving || generating || !!mediaDraft || !!pendingMediaRequest || (hasTikTok && (!tiktokOptions || !!automaticMedia))}
               onClick={() => handleSavePost(requiresApproval ? "pending_approval" : "scheduled")}
               className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg"
             >
               <CalendarClock className="h-3.5 w-3.5" /> {requiresApproval ? (isTeamWorkspace ? t("customer.text.475") : t("customer.text.476")) : t("customer.text.477")}
             </button>
 
-            {!requiresApproval && !automaticMedia && <button
-              type="button"
-              disabled={saving || generating || !!mediaDraft || !!pendingMediaRequest}
-              onClick={() => handleSavePost("published")}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg"
-            >
-              <Send className="h-3.5 w-3.5" /> {t("customer.text.478")}
-            </button>}
+            <span title={hasTikTok && !tiktokOptions ? t("social.tiktok.reviewRequired") : undefined}>
+              <button
+                type="button"
+                disabled={saving || generating || !!pendingMediaRequest || (hasTikTok && !tiktokOptions)}
+                aria-label={hasTikTok && !tiktokOptions ? `${t("customer.text.478")}: ${t("social.tiktok.reviewRequired")}` : undefined}
+                onClick={() => handleSavePost("published")}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg"
+              >
+                {hasTikTok && !tiktokOptions ? <Ban className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />} {t("customer.text.478")}
+              </button>
+            </span>
           </div>
         </div>
       </div>

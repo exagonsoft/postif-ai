@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   logging: {
-    incomingRequests: { ignore: [/\/api\/social\/oauth\//, /\/app\/social(?:[/?]|$)/] },
+    incomingRequests: { ignore: [/\/api\/social\/oauth\//, /\/app\/social(?:[/?]|$)/, /\/api\/media\/tiktok\//] },
   },
   async headers() {
     return [{ source: "/app/social", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] }];

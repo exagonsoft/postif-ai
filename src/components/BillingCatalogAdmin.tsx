@@ -22,6 +22,7 @@ const newDefinition: PlanDefinition = {
   maxBrands: 1, maxChannels: 3, maxPostsPerMonth: 30, includedMonthlyCredits: 0,
   autopilotEnabled: false, teamCollaboration: false, campaignsEnabled: true,
   advancedAnalytics: false, features: [],
+  conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
 };
 
 export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminCatalog }) {
@@ -163,7 +164,7 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
           onPublish={() => void publish(plan)}
           onConfigure={() => setConfiguringId(plan.id)}
           onEdit={() => {
-            setEditingId(plan.id); setEditingRevision(plan.revision); setProductId(plan.productId); setDefinition({ ...plan.draft, description: plan.draft.description ?? "" });
+            setEditingId(plan.id); setEditingRevision(plan.revision); setProductId(plan.productId); setDefinition({ ...plan.draft, description: plan.draft.description ?? "", conversationLimits: plan.draft.conversationLimits ?? newDefinition.conversationLimits });
             if (draftRef.current) { draftRef.current.open = true; draftRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); }
           }}
           onArchive={() => void perform({ action: "archive_plan", id: plan.id, revision: plan.revision, archived: !plan.archived }, t("admin.catalog.planVisibility"))}>
@@ -221,6 +222,10 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
           {numericFields.map(field => <label key={field}>{label(field)}{field.includes("Price") ? " (USD)" : ""}<input className={control} type="number" required min={0} max={field.includes("Price") ? 100000 : 10000000} step={field.includes("Price") ? "0.01" : "1"} value={definition[field]} onChange={event => setDefinition({ ...definition, [field]: Number(event.target.value) })} /></label>)}
           <label>{t("admin.catalog.defaultAi")}<select className={control} value={definition.defaultAiMode} onChange={event => setDefinition({ ...definition, defaultAiMode: event.target.value as "managed" | "byok" })}><option value="byok">BYOK</option><option value="managed">{t("admin.catalog.managed")}</option></select></label>
           {booleanFields.map(field => <label key={field} className="flex items-center gap-2"><input type="checkbox" checked={definition[field] ?? false} onChange={event => setDefinition({ ...definition, [field]: event.target.checked })} />{label(field)}</label>)}
+          <fieldset className="grid gap-3 rounded-xl border border-[var(--border-subtle)] p-3 sm:col-span-3 sm:grid-cols-3">
+            <legend className="px-2 text-sm font-semibold">{t("admin.catalog.conversationLimits")}</legend>
+            {(["contacts", "activeAgents", "publishedAutomations", "monthlyAutomatedConversations", "inboxSeats"] as const).map(field => <label key={field}>{t(`admin.planFields.conversationLimits.${field}`)}<input className={control} type="number" min={0} max={10000000} step={1} value={definition.conversationLimits[field]} onChange={event => setDefinition({ ...definition, conversationLimits: { ...definition.conversationLimits, [field]: Number(event.target.value) } })} /></label>)}
+          </fieldset>
           <label className="sm:col-span-3">{t("admin.catalog.features")}<textarea className={control} value={definition.features.join("\n")} onChange={event => setDefinition({ ...definition, features: event.target.value.split("\n") })} /></label>
           <button className={control} type="submit">{t(editingId ? "admin.catalog.saveRevision" : "admin.catalog.createLocalPlan")}</button>
           <button type="button" onClick={() => { setEditingId(0); setEditingRevision(0); setDefinition(newDefinition); }}>{t("admin.catalog.newPlan")}</button>

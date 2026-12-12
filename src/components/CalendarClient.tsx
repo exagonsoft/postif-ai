@@ -157,7 +157,7 @@ export function CalendarClient({
     if (!res.ok) {
       toast(t("customer.text.564"), data.error || t("customer.text.565"), "error");
     } else {
-      toast(t("customer.publish.checkResult"), data.errorMessage || displayStatus(data.status));
+      toast(t("customer.publish.checkResult"), data.errorMessage === "social.tiktok.draftAwaiting" ? t("social.tiktok.draftAwaiting") : data.errorMessage || displayStatus(data.status));
       router.refresh();
     }
   };
@@ -371,7 +371,7 @@ export function CalendarClient({
                   {formatNumber(job.attempts)}/{formatNumber(job.maxAttempts)}
                 </div>
                 {job.errorMessage && (
-                  <p className="mt-1 text-xs font-medium text-rose-400">{job.errorMessage}</p>
+                  <p className={`mt-1 text-xs font-medium ${job.errorMessage === "social.tiktok.draftAwaiting" ? "text-cyan-400" : "text-rose-400"}`}>{job.errorMessage === "social.tiktok.draftAwaiting" ? t("social.tiktok.draftAwaiting") : job.errorMessage}</p>
                 )}
               </div>
 

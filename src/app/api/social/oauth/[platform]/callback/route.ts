@@ -6,7 +6,7 @@ import { socialOAuthAttempts } from "@/db/social-lifecycle-schema";
 import { getAuthContext } from "@/lib/auth";
 import { decryptSecret } from "@/lib/crypto";
 import { customerCredentials, SocialProviderError, verifyCustomerConnection } from "@/lib/social-provider";
-import { exchangeSocialToken, oauthCallbackUrl } from "@/lib/social-oauth-provider";
+import { exchangeSocialToken, oauthCallbackUrl, parseTikTokScopes } from "@/lib/social-oauth-provider";
 import { persistSocialConnection } from "@/lib/social-connect";
 import type { SocialPlatform } from "@/lib/social-adapters";
 import { WorkflowError } from "@/lib/post-policy";
@@ -66,7 +66,13 @@ async function completeAuthorization(req: Request, context: { params: Promise<{ 
     const code = z.string().min(1).max(4096).parse(url.searchParams.get("code"));
     if (managed) {
       stage = "callback_discovery";
-      const destinations = await discoverManagedDestinations(platform as SocialPlatform, payload.credentials, { code, verifier: payload.verifier }, payload.organizations, undefined, !!payload.facebookConfigId);
+      let callbackScopes: string[] | undefined;
+      if (platform === "tiktok") {
+        const values = url.searchParams.getAll("scopes");
+        if (values.length > 1) throw new ManagedSocialOAuthError("INVALID_REQUEST");
+        if (values.length) callbackScopes = parseTikTokScopes(values[0]);
+      }
+      const destinations = await discoverManagedDestinations(platform as SocialPlatform, payload.credentials, { code, verifier: payload.verifier, callbackScopes }, payload.organizations, undefined, !!payload.facebookConfigId);
       if (!destinations.length) throw new ManagedSocialOAuthError("ACCOUNT_UNSUPPORTED", 422);
       stage = "callback_selection_ticket";
       const ticket = await createManagedSelection({ workspaceId: ctx.workspace.id, userId: ctx.user.id, brandId: attempt.brandId,

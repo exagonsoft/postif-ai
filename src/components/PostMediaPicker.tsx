@@ -3,7 +3,7 @@ import { useAppLanguage } from "@/i18n/provider";
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { ConfirmDialog } from "./ConfirmDialog";
-export interface PostMedia { id: number; title: string; assetType: string; url: string; generationStatus: string; generationError?: string | null }
+export interface PostMedia { id: number; title: string; assetType: string; mimeType?: string | null; url: string; generationStatus: string; generationError?: string | null }
 
 export function MediaPreview({ asset }: { asset: PostMedia }) {
   const { t } = useAppLanguage();

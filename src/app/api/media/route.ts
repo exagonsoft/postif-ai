@@ -10,7 +10,7 @@ export async function GET() {
     if (!ctx?.workspace)
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const assets = await db.find(mediaAssets, eq("workspaceId", ctx.workspace.id), {});
-    return NextResponse.json({ assets: assets.filter(asset => asset.storageKey || asset.generationStatus !== "ready").map(asset => ({ id: asset.id, title: asset.title, assetType: asset.assetType, url: `/api/media/${asset.id}/content`, generationStatus: asset.generationStatus, generationError: asset.generationError })) });
+    return NextResponse.json({ assets: assets.filter(asset => asset.storageKey || asset.generationStatus !== "ready").map(asset => ({ id: asset.id, title: asset.title, assetType: asset.assetType, mimeType: asset.mimeType, url: `/api/media/${asset.id}/content`, generationStatus: asset.generationStatus, generationError: asset.generationError })) });
 }
 export async function POST(req: Request) {
     try {

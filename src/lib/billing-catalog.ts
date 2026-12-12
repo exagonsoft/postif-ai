@@ -24,6 +24,10 @@ export const catalogPlanDefinitionSchema = z.object({
   maxBrands: count.max(10000), maxChannels: count.max(100000), maxPostsPerMonth: count,
   includedMonthlyCredits: count, autopilotEnabled: z.boolean(), teamCollaboration: z.boolean(),
   campaignsEnabled: z.boolean(), advancedAnalytics: z.boolean(), popular: z.boolean().optional(),
+  conversationLimits: z.object({
+    contacts: count, activeAgents: count, publishedAutomations: count,
+    monthlyAutomatedConversations: count, inboxSeats: count,
+  }).default({ contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 }),
   features: z.array(z.string().trim().min(1).max(240)).max(40),
 }).strict().superRefine((plan, ctx) => {
   if (plan.slug === "free") {
@@ -70,7 +74,12 @@ function defaults(): PlanDefinition[] {
   return Object.values(SUBSCRIPTION_PLANS).map(plan => ({ ...structuredClone(plan), purchasable: plan.slug === "free" }));
 }
 function displayDefinition(version: CatalogVersion): PlanDefinition {
-  return { ...version.definition, ...version.presentation };
+  return {
+    ...version.definition, ...version.presentation,
+    conversationLimits: version.definition.conversationLimits ?? {
+      contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0,
+    },
+  };
 }
 function displayRevision(version: CatalogVersion) {
   return version.presentationRevision ?? version.draftRevision;

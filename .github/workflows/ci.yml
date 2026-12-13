@@ -47,3 +47,6 @@ jobs:
         run: npm run test:db
       - name: Production build
         run: npm run build
+      # Real build + temporary MongoDB + headless Chrome (preinstalled on GitHub runners).
+      - name: Browser smoke test
+        run: npm run test:e2e

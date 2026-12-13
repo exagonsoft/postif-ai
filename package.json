@@ -26,7 +26,8 @@
     "test:catalog:db": "node scripts/test-catalog-publication-mongo.mjs",
     "production:check": "node scripts/check-production.mjs",
     "test:db": "node scripts/test-mongo.mjs",
-    "test:storage": "node scripts/test-media-storage.mjs"
+    "test:storage": "node scripts/test-media-storage.mjs",
+    "test:e2e": "node scripts/test-e2e.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1169.0",

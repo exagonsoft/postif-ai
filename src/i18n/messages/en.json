@@ -2192,5 +2192,18 @@
   "admin.payments.paymentMeta": "Reference {reference} · period {start} – {end} · recorded {date}",
   "admin.payments.voidReason": "Reason for voiding",
   "admin.payments.void": "Void payment",
-  "admin.payments.voidedDone": "Payment voided. Its credits were revoked and, if it was current, its access ended."
+  "admin.payments.voidedDone": "Payment voided. Its credits were revoked and, if it was current, its access ended.",
+  "admin.payments.paypalTitle": "PayPal credentials ({environment})",
+  "admin.payments.paypalHelp": "Credentials saved here are verified with PayPal, stored encrypted and replace the PAYPAL_* environment variables. The environment (sandbox or live) still comes from PAYPAL_ENVIRONMENT.",
+  "admin.payments.paypalSource": "Credentials in use:",
+  "admin.payments.paypalPanel": "saved in the panel (client {hint})",
+  "admin.payments.paypalEnvironment": "environment variables",
+  "admin.payments.paypalUnreadable": "The saved credentials cannot be decrypted (was ENCRYPTION_SECRET changed?). Save them again or remove them.",
+  "admin.payments.paypalClientId": "Client ID",
+  "admin.payments.paypalSecret": "Secret",
+  "admin.payments.paypalWebhookId": "Webhook ID",
+  "admin.payments.paypalSave": "Verify and save",
+  "admin.payments.paypalSaved": "PayPal accepted the credentials. They are saved encrypted.",
+  "admin.payments.paypalClear": "Remove from panel (use environment variables)",
+  "admin.payments.paypalCleared": "Panel credentials removed. PayPal uses the environment variables again."
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthContext } from "@/lib/auth";
 import { BillingError } from "@/lib/paypal";
-import { getPaymentGatewayAdmin, savePaymentSettings } from "@/lib/payments/settings";
+import { clearPayPalCredentials, getPaymentGatewayAdmin, savePaymentSettings, savePayPalCredentials } from "@/lib/payments/settings";
 import { getManualPaymentsOverview, recordManualPayment, voidManualPayment } from "@/lib/payments/manual";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +30,8 @@ export async function POST(request: Request) {
     let body: { action?: unknown; input?: unknown };
     try { body = JSON.parse(text); } catch { throw new BillingError("Invalid JSON.", 400); }
     if (body.action === "save_settings") await savePaymentSettings(actor, body.input);
+    else if (body.action === "save_paypal") await savePayPalCredentials(actor, body.input);
+    else if (body.action === "clear_paypal") await clearPayPalCredentials(actor);
     else if (body.action === "record_payment") await recordManualPayment(actor, body.input);
     else if (body.action === "void_payment") await voidManualPayment(actor, body.input);
     else throw new BillingError("Unknown payment action.", 400);

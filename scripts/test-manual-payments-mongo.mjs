@@ -13,6 +13,9 @@ const { requestManualPayment, recordManualPayment, voidManualPayment, withdrawMa
 const { getWorkspaceEntitlements } = await import("../src/lib/entitlements.ts");
 const { refreshSubscriptionAllowances, getPaidSubscriptionMrr, createBillingCheckout } = await import("../src/lib/subscriptions.ts");
 const { billingAnniversary } = await import("../src/lib/billing-policy.ts");
+const { savePayPalCredentials, clearPayPalCredentials, loadPanelPayPalCredentials, getPaymentGatewayAdmin } = await import("../src/lib/payments/settings.ts");
+const { getBillingReadiness, getPayPalCatalogIdentity, refreshPayPalCredentials } = await import("../src/lib/paypal.ts");
+const { paymentSettings } = await import("../src/db/payment-schema.ts");
 
 assert.equal(process.env.BILLING_ENABLED, "true", "Run through test-mongo.mjs, which enables billing for this suite.");
 const [operatorUser] = await db.insert(users, { email: "payments-operator@example.test", name: "Operator", passwordHash: "test", systemRole: "operator" });
@@ -111,7 +114,42 @@ try {
   await savePaymentSettings(operator, { provider: "none", manualInstructions: "" });
   assert.equal((await getCheckoutReadiness()).ready, false);
   await assert.rejects(requestManualPayment(third.id, "owner@example.test", plan.slug, "month"), /not the active payment method/);
-  console.log("Manual payment checks passed: gateway settings, local catalog, requests, recording, early renewal, voiding and PayPal conflicts.");
+  // PayPal credentials saved in the panel: verified first, stored encrypted, used instead of the environment.
+  const tokenCalls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    tokenCalls.push({ url: String(url), authorization: options.headers?.Authorization });
+    return String(url).endsWith("/v1/oauth2/token") && options.headers?.Authorization === `Basic ${Buffer.from("panel-client-123456:panel-secret").toString("base64")}`
+      ? Response.json({ access_token: "token", expires_in: 3600 }) : new Response("{}", { status: 401 });
+  };
+  try {
+    const credentials = { clientId: "panel-client-123456", secret: "panel-secret", webhookId: "WH-PANEL" };
+    await assert.rejects(savePayPalCredentials(customer, credentials), { status: 403 });
+    await assert.rejects(savePayPalCredentials(operator, { ...credentials, secret: "wrong" }), /rejected these credentials/);
+    await assert.rejects(savePayPalCredentials(operator, { ...credentials, webhookId: "two\nlines" }), { status: 400 });
+    assert.equal((await loadPanelPayPalCredentials()).value, null, "Rejected credentials are never stored");
+    await savePayPalCredentials(operator, credentials);
+    assert.ok(tokenCalls.every(call => call.url.startsWith("https://api-m.sandbox.paypal.com/")));
+    const [stored] = await db.find(paymentSettings, { key: "active" });
+    assert.ok(stored.encryptedPayPal && !stored.encryptedPayPal.includes("panel-secret") && !JSON.stringify(stored).includes("panel-secret"), "Secrets are stored encrypted");
+    assert.deepEqual((await loadPanelPayPalCredentials()).value, credentials);
+    await refreshPayPalCredentials(true);
+    const readiness = getBillingReadiness();
+    assert.ok(!readiness.missing.some(name => name.startsWith("PAYPAL_")), "Panel credentials satisfy readiness without PAYPAL_* variables");
+    const panelIdentity = getPayPalCatalogIdentity();
+    const admin = await getPaymentGatewayAdmin(operator);
+    assert.equal(admin.payPal.source, "panel");
+    assert.equal(admin.payPal.clientIdHint, "…123456");
+    assert.ok(!JSON.stringify(admin).includes("panel-secret"), "The operator view never returns the secret");
+    await clearPayPalCredentials(operator);
+    await refreshPayPalCredentials(true);
+    assert.equal((await getPaymentGatewayAdmin(operator)).payPal.source, "environment");
+    assert.ok(getBillingReadiness().missing.includes("PAYPAL_CLIENT_ID"));
+    assert.throws(() => getPayPalCatalogIdentity(), /PAYPAL_CLIENT_ID/);
+    assert.ok(panelIdentity);
+    assert.equal(await db.count(auditLogs, { action: { $in: ["billing.paypal_credentials_saved", "billing.paypal_credentials_cleared"] } }), 2);
+  } finally { globalThis.fetch = realFetch; }
+  console.log("Manual payment checks passed: gateway settings, local catalog, requests, recording, early renewal, voiding, PayPal conflicts and panel PayPal credentials.");
 } finally {
   await closeDatabase();
 }

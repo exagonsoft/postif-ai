@@ -2192,5 +2192,18 @@
   "admin.payments.paymentMeta": "Referenz {reference} · Zeitraum {start} – {end} · erfasst am {date}",
   "admin.payments.voidReason": "Grund der Stornierung",
   "admin.payments.void": "Zahlung stornieren",
-  "admin.payments.voidedDone": "Zahlung storniert. Ihre Credits wurden entzogen und, falls aktuell, endete ihr Zugang."
+  "admin.payments.voidedDone": "Zahlung storniert. Ihre Credits wurden entzogen und, falls aktuell, endete ihr Zugang.",
+  "admin.payments.paypalTitle": "PayPal-Zugangsdaten ({environment})",
+  "admin.payments.paypalHelp": "Hier gespeicherte Zugangsdaten werden bei PayPal geprüft, verschlüsselt gespeichert und ersetzen die PAYPAL_*-Umgebungsvariablen. Die Umgebung (sandbox oder live) kommt weiterhin aus PAYPAL_ENVIRONMENT.",
+  "admin.payments.paypalSource": "Verwendete Zugangsdaten:",
+  "admin.payments.paypalPanel": "im Panel gespeichert (Client {hint})",
+  "admin.payments.paypalEnvironment": "Umgebungsvariablen",
+  "admin.payments.paypalUnreadable": "Die gespeicherten Zugangsdaten lassen sich nicht entschlüsseln (wurde ENCRYPTION_SECRET geändert?). Speichere sie erneut oder entferne sie.",
+  "admin.payments.paypalClientId": "Client-ID",
+  "admin.payments.paypalSecret": "Secret",
+  "admin.payments.paypalWebhookId": "Webhook-ID",
+  "admin.payments.paypalSave": "Prüfen und speichern",
+  "admin.payments.paypalSaved": "PayPal hat die Zugangsdaten akzeptiert. Sie sind verschlüsselt gespeichert.",
+  "admin.payments.paypalClear": "Aus dem Panel entfernen (Umgebungsvariablen verwenden)",
+  "admin.payments.paypalCleared": "Panel-Zugangsdaten entfernt. PayPal verwendet wieder die Umgebungsvariablen."
 }

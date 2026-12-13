@@ -2192,5 +2192,18 @@
   "admin.payments.paymentMeta": "Referência {reference} · período {start} – {end} · registrado em {date}",
   "admin.payments.voidReason": "Motivo da anulação",
   "admin.payments.void": "Anular pagamento",
-  "admin.payments.voidedDone": "Pagamento anulado. Seus créditos foram revogados e, se era o vigente, o acesso terminou."
+  "admin.payments.voidedDone": "Pagamento anulado. Seus créditos foram revogados e, se era o vigente, o acesso terminou.",
+  "admin.payments.paypalTitle": "Credenciais do PayPal ({environment})",
+  "admin.payments.paypalHelp": "As credenciais salvas aqui são verificadas no PayPal, armazenadas criptografadas e substituem as variáveis PAYPAL_*. O ambiente (sandbox ou live) continua vindo de PAYPAL_ENVIRONMENT.",
+  "admin.payments.paypalSource": "Credenciais em uso:",
+  "admin.payments.paypalPanel": "salvas no painel (cliente {hint})",
+  "admin.payments.paypalEnvironment": "variáveis de ambiente",
+  "admin.payments.paypalUnreadable": "Não é possível descriptografar as credenciais salvas (o ENCRYPTION_SECRET mudou?). Salve-as novamente ou remova-as.",
+  "admin.payments.paypalClientId": "Client ID",
+  "admin.payments.paypalSecret": "Secret",
+  "admin.payments.paypalWebhookId": "Webhook ID",
+  "admin.payments.paypalSave": "Verificar e salvar",
+  "admin.payments.paypalSaved": "O PayPal aceitou as credenciais. Elas foram salvas criptografadas.",
+  "admin.payments.paypalClear": "Remover do painel (usar variáveis de ambiente)",
+  "admin.payments.paypalCleared": "Credenciais do painel removidas. O PayPal volta a usar as variáveis de ambiente."
 }

@@ -5,6 +5,7 @@ import { allowanceWindow, paidTransactionWindow, replacementCreditAmount } from 
 import { permanentCredits } from "./ai-credit-wallet";
 import { getPurchasablePlan } from "./billing-catalog";
 import { isCurrentLedger, isManualLedger, currentLedgers, MANUAL_LEDGER } from "./payments/ledger";
+import { refreshPayPalCredentials } from "./paypal";
 import { BillingBusyError, BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, billingReturnUrl, catalogAmount, getBillingReadiness, getPayPalDispute, getPayPalEnvironment, getPayPalPaymentPolicy, getPayPalPlan, moneyCents, paypalRequest, providerId, requireBilling, trustedPayPalUrl, verifyPayPalPlan, type BillingInterval, type PayPalEvent, type PayPalSubscription, type PayPalTransaction } from "./paypal";
 
 type Connection = typeof db;
@@ -139,6 +140,7 @@ async function issueApproval(intent: BillingIntent) {
 }
 export async function createBillingCheckout(workspaceId: number, planSlug: string, interval: BillingInterval, expectedVersionId?: number, replacePaid = false) {
   if (planSlug === "free") throw new BillingError("Free does not require PayPal checkout. Select Free to withdraw a pending purchase or stop renewals.", 400);
+  await refreshPayPalCredentials();
   requireBilling();
   const [current] = await db.find(billingSubscriptions, { workspaceId });
   if (current?.paypalSubscriptionId && current.environment === getPayPalEnvironment() && !current.pendingIntentId &&
@@ -148,6 +150,7 @@ export async function createBillingCheckout(workspaceId: number, planSlug: strin
   return locked(workspaceId, () => checkoutLocked(workspaceId, planSlug, interval, expectedVersionId, replacePaid));
 }
 export async function changeBillingSubscription(workspaceId: number, planSlug: string, interval: BillingInterval, expectedVersionId?: number) {
+  await refreshPayPalCredentials();
   if (planSlug !== "free") requireBilling();
   return locked(workspaceId, async () => {
     const [record] = await db.find(billingSubscriptions, { workspaceId });
@@ -454,6 +457,7 @@ export async function reconcilePayPalSubscription(id: string, deadline?: number,
   }, lockDeadline);
 }
 export async function refreshSubscriptionAllowances(options: { now?: Date; limit?: number; deadline?: number; reconcile?: boolean } = {}) {
+  await refreshPayPalCredentials();
   const now = options.now || new Date(), limit = Math.max(1, Math.min(options.limit || 100, 500));
   const records = await db.find(billingSubscriptions, { environment: { $in: currentLedgers() } }, { limit, sort: { updatedAt: 1 } });
   let granted = 0, expired = 0, failed = 0;

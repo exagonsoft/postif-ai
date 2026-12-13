@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { catalogProducts, catalogPlans, catalogVersions, type CatalogVersion, type ProviderRequest } from "@/db/catalog-schema";
 import { SUBSCRIPTION_PLANS, type PlanDefinition } from "./plans";
-import { BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, getPayPalEnvironment, getBillingReadiness, getPayPalCatalogIdentity, createPayPalProduct, createPayPalPlan, getPayPalPlanName, getPayPalProduct, getPayPalPlan, getPayPalPaymentPolicy, renamePayPalPlan, verifyPayPalPlan, type BillingInterval, type PayPalPaymentPolicy } from "./paypal";
+import { BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, refreshPayPalCredentials, getPayPalEnvironment, getBillingReadiness, getPayPalCatalogIdentity, createPayPalProduct, createPayPalPlan, getPayPalPlanName, getPayPalProduct, getPayPalPlan, getPayPalPaymentPolicy, renamePayPalPlan, verifyPayPalPlan, type BillingInterval, type PayPalPaymentPolicy } from "./paypal";
 import { withWorkerDeadline } from "./worker-network";
 import { getCheckoutReadiness, getPaymentSettings } from "./payments/settings";
 import { readPayPalCatalogPlan, readPayPalCatalogProduct } from "./paypal-catalog";
@@ -188,6 +188,7 @@ function providerPlanDescription(request: ProviderRequest) {
 }
 export async function readCatalogVersionSources(actor: Actor, versionId: number) {
   requireCatalogOperator(actor);
+  await refreshPayPalCredentials();
   if (!id.safeParse(versionId).success) fail("Invalid catalog version identifier.", 400);
   const environment = getPayPalEnvironment(), accountKey = getPayPalCatalogIdentity(), deadline = Date.now() + 20000;
   const snapshot = await db.transaction(async tx => {
@@ -241,6 +242,7 @@ export async function readCatalogVersionSources(actor: Actor, versionId: number)
 export type CatalogSourceComparison = Awaited<ReturnType<typeof readCatalogVersionSources>>;
 export async function verifyCatalogVersion(actor: Actor, versionId: number) {
   requireCatalogOperator(actor);
+  await refreshPayPalCredentials();
   if (!id.safeParse(versionId).success) fail("Invalid catalog version identifier.", 400);
   const [version] = await db.find(catalogVersions, { id: versionId }, { limit: 1, maxTimeMS: 5000 });
   if (!version) fail("Catalog version not found.", 404);
@@ -418,6 +420,7 @@ async function renamePublishedPlans(user: NonNullable<Actor>["user"], versionId:
 }
 export async function manageCatalog(actor: Actor, input: unknown): Promise<void> {
   const user = requireCatalogOperator(actor);
+  await refreshPayPalCredentials();
   rejectPrototypeKeys(input);
   const parsed = catalogActionSchema.safeParse(input);
   if (!parsed.success) fail(parsed.error.issues.map(issue => issue.message).join(" ").slice(0, 1000), 400);

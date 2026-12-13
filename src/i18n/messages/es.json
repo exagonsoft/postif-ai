@@ -2192,5 +2192,18 @@
   "admin.payments.paymentMeta": "Referencia {reference} · periodo {start} – {end} · registrado el {date}",
   "admin.payments.voidReason": "Motivo de la anulación",
   "admin.payments.void": "Anular pago",
-  "admin.payments.voidedDone": "Pago anulado. Se revocaron sus créditos y, si era el vigente, terminó su acceso."
+  "admin.payments.voidedDone": "Pago anulado. Se revocaron sus créditos y, si era el vigente, terminó su acceso.",
+  "admin.payments.paypalTitle": "Credenciales de PayPal ({environment})",
+  "admin.payments.paypalHelp": "Las credenciales guardadas aquí se verifican con PayPal, se guardan cifradas y reemplazan las variables PAYPAL_*. El entorno (sandbox o live) sigue saliendo de PAYPAL_ENVIRONMENT.",
+  "admin.payments.paypalSource": "Credenciales en uso:",
+  "admin.payments.paypalPanel": "guardadas en el panel (cliente {hint})",
+  "admin.payments.paypalEnvironment": "variables de entorno",
+  "admin.payments.paypalUnreadable": "No se pueden descifrar las credenciales guardadas (¿cambió ENCRYPTION_SECRET?). Guárdalas de nuevo o quítalas.",
+  "admin.payments.paypalClientId": "Client ID",
+  "admin.payments.paypalSecret": "Secret",
+  "admin.payments.paypalWebhookId": "Webhook ID",
+  "admin.payments.paypalSave": "Verificar y guardar",
+  "admin.payments.paypalSaved": "PayPal aceptó las credenciales. Quedaron guardadas cifradas.",
+  "admin.payments.paypalClear": "Quitar del panel (usar variables de entorno)",
+  "admin.payments.paypalCleared": "Credenciales del panel quitadas. PayPal vuelve a usar las variables de entorno."
 }

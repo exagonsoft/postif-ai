@@ -20,6 +20,7 @@ export function PaymentGatewayAdmin({ initial, plans }: { initial: Snapshot; pla
   const [references, setReferences] = useState<Record<number, string>>({});
   const [voidReasons, setVoidReasons] = useState<Record<string, string>>({});
   const [direct, setDirect] = useState({ workspaceId: "", planSlug: plans[0]?.slug ?? "", interval: "month", externalReference: "" });
+  const [payPal, setPayPal] = useState({ clientId: "", secret: "", webhookId: "" });
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const { gateway, manual } = snapshot;
@@ -65,6 +66,29 @@ export function PaymentGatewayAdmin({ initial, plans }: { initial: Snapshot; pla
       {gateway.updatedAt && <p className="text-xs text-[var(--text-muted)]">{t("admin.payments.updated", { who: gateway.updatedBy ?? "-", date: formatDate(gateway.updatedAt) })}</p>}
       <button type="button" className={primary} disabled={busy || (provider === gateway.provider && instructions === gateway.manualInstructions)}
         onClick={() => void send("save_settings", { provider, manualInstructions: instructions }, t("admin.payments.saved"))}>{t("admin.payments.save")}</button>
+    </section>
+
+    <section className="surface-card space-y-4 rounded-3xl p-6">
+      <h2 className="text-xl font-bold">{t("admin.payments.paypalTitle", { environment: gateway.payPalEnvironment })}</h2>
+      <p className="text-sm text-[var(--text-secondary)]">{t("admin.payments.paypalHelp")}</p>
+      <p className="text-sm">{t("admin.payments.paypalSource")} <strong>{gateway.payPal.source === "panel" ? t("admin.payments.paypalPanel", { hint: gateway.payPal.clientIdHint ?? "" }) : t("admin.payments.paypalEnvironment")}</strong></p>
+      {gateway.payPal.unreadable && <p role="alert" className="text-sm text-amber-400">{t("admin.payments.paypalUnreadable")}</p>}
+      <form className="grid gap-3 md:grid-cols-3" autoComplete="off" onSubmit={async event => {
+        event.preventDefault();
+        if (await send("save_paypal", payPal, t("admin.payments.paypalSaved"))) setPayPal({ clientId: "", secret: "", webhookId: "" });
+      }}>
+        <input aria-label={t("admin.payments.paypalClientId")} placeholder={t("admin.payments.paypalClientId")} required maxLength={2048} className={field}
+          value={payPal.clientId} onChange={event => setPayPal(previous => ({ ...previous, clientId: event.target.value }))} />
+        <input type="password" aria-label={t("admin.payments.paypalSecret")} placeholder={t("admin.payments.paypalSecret")} required maxLength={2048} className={field}
+          autoComplete="new-password" value={payPal.secret} onChange={event => setPayPal(previous => ({ ...previous, secret: event.target.value }))} />
+        <input aria-label={t("admin.payments.paypalWebhookId")} placeholder={t("admin.payments.paypalWebhookId")} required maxLength={2048} className={field}
+          value={payPal.webhookId} onChange={event => setPayPal(previous => ({ ...previous, webhookId: event.target.value }))} />
+        <div className="flex flex-wrap gap-2 md:col-span-3">
+          <button type="submit" className={primary} disabled={busy}>{t("admin.payments.paypalSave")}</button>
+          {gateway.payPal.clientIdHint && <button type="button" className={secondary} disabled={busy}
+            onClick={() => void send("clear_paypal", {}, t("admin.payments.paypalCleared"))}>{t("admin.payments.paypalClear")}</button>}
+        </div>
+      </form>
     </section>
 
     <section className="surface-card space-y-4 rounded-3xl p-6">

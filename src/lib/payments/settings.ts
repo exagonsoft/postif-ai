@@ -2,7 +2,8 @@ import { z } from "zod";
 import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { paymentSettings, type PaymentProviderId, type PaymentSettings } from "@/db/payment-schema";
-import { BillingError, getBillingReadiness, getPayPalEnvironment } from "../paypal";
+import { encryptSecret, decryptSecret } from "../crypto";
+import { BillingError, getBillingReadiness, getPayPalCredentialSource, getPayPalEnvironment, refreshPayPalCredentials, setPanelPayPalCredentials, testPayPalCredentials, type PayPalCredentials } from "../paypal";
 
 type Connection = typeof db;
 type Actor = { user: { id: number; email: string; systemRole?: string } } | null;
@@ -35,6 +36,7 @@ export async function getActivePaymentProvider(connection: Connection = db) {
 export async function getCheckoutReadiness(settings?: ActivePaymentSettings, env: NodeJS.ProcessEnv = process.env) {
   const current = settings ?? await getPaymentSettings();
   const enabled = env.BILLING_ENABLED === "true";
+  if (env === process.env) await refreshPayPalCredentials();
   if (current.provider === "paypal") return { provider: current.provider, ...getBillingReadiness(env) };
   const missing = current.provider === "none" ? ["PAYMENT_PROVIDER"] : current.manualInstructions.trim() ? [] : ["MANUAL_PAYMENT_INSTRUCTIONS"];
   const configured = !missing.length;
@@ -62,6 +64,47 @@ export async function savePaymentSettings(actor: Actor, input: unknown) {
   return getPaymentSettings();
 }
 
+const credentialText = z.string().trim().min(1).max(2048).refine(value => !/[\r\n\0]/.test(value));
+const credentialsInput = z.object({ clientId: credentialText, secret: credentialText, webhookId: credentialText }).strict();
+
+/** PayPal credentials saved in the panel, decrypted. `invalid` means they exist but cannot be read (e.g. ENCRYPTION_SECRET changed). */
+export async function loadPanelPayPalCredentials(): Promise<{ value: PayPalCredentials | null; invalid: boolean }> {
+  const { encryptedPayPal } = await getPaymentSettings();
+  if (!encryptedPayPal) return { value: null, invalid: false };
+  const plain = decryptSecret(encryptedPayPal);
+  try {
+    const parsed = credentialsInput.safeParse(plain ? JSON.parse(plain) : null);
+    if (parsed.success) return { value: parsed.data, invalid: false };
+  } catch { /* reported as invalid below */ }
+  return { value: null, invalid: true };
+}
+
+/** Verifies the credentials with PayPal, then stores them encrypted. They replace the PAYPAL_* environment values. */
+export async function savePayPalCredentials(actor: Actor, input: unknown) {
+  if (actor?.user.systemRole !== "operator") throw new BillingError("Operator authorization required.", 403);
+  const parsed = credentialsInput.safeParse(input);
+  if (!parsed.success) throw new BillingError("Enter the PayPal client ID, secret and webhook ID, each on one line.", 400);
+  const environment = await testPayPalCredentials(parsed.data);
+  const changes = { encryptedPayPal: encryptSecret(JSON.stringify(parsed.data)), payPalClientIdHint: `…${parsed.data.clientId.slice(-6)}`,
+    updatedBy: actor.user.email, updatedAt: new Date() };
+  await db.transaction(async tx => {
+    await tx.upsert(paymentSettings, "key", { key: KEY, ...changes }, changes);
+    await tx.insert(auditLogs, { workspaceId: null, actorEmail: actor.user.email, action: "billing.paypal_credentials_saved", resourceType: "payment_settings",
+      resourceId: KEY, metadata: { environment, clientIdHint: changes.payPalClientIdHint } });
+  });
+  setPanelPayPalCredentials(parsed.data);
+}
+
+/** Removes the panel credentials: PayPal goes back to the PAYPAL_* environment values. */
+export async function clearPayPalCredentials(actor: Actor) {
+  if (actor?.user.systemRole !== "operator") throw new BillingError("Operator authorization required.", 403);
+  await db.transaction(async tx => {
+    await tx.update(paymentSettings, { key: KEY }, { encryptedPayPal: null, payPalClientIdHint: null, updatedBy: actor.user.email, updatedAt: new Date() });
+    await tx.insert(auditLogs, { workspaceId: null, actorEmail: actor.user.email, action: "billing.paypal_credentials_cleared", resourceType: "payment_settings", resourceId: KEY, metadata: {} });
+  });
+  setPanelPayPalCredentials(null);
+}
+
 /** Operator view of the gateway: never includes secrets, only whether they are set. */
 export async function getPaymentGatewayAdmin(actor: Actor) {
   if (actor?.user.systemRole !== "operator") throw new BillingError("Operator authorization required.", 403);
@@ -71,6 +114,7 @@ export async function getPaymentGatewayAdmin(actor: Actor) {
     provider: settings.provider, manualInstructions: settings.manualInstructions,
     updatedBy: settings.updatedBy, updatedAt: settings.updatedAt?.toISOString() ?? null,
     readiness, payPalEnvironment: getPayPalEnvironment(),
+    payPal: { source: getPayPalCredentialSource(), clientIdHint: settings.payPalClientIdHint, unreadable: readiness.invalid.includes("PAYPAL_PANEL_CREDENTIALS") },
   };
 }
 export type PaymentGatewayAdmin = Awaited<ReturnType<typeof getPaymentGatewayAdmin>>;

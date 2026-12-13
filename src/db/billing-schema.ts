@@ -1,9 +1,12 @@
 import { defineCollection } from "./model";
 import type { PlanDefinition } from "../lib/plans";
 import type { BillingInterval, PayPalEnvironment, PayPalPaymentPolicy } from "../lib/paypal";
+import type { BillingLedger } from "../lib/payments/ledger";
 
+/** One row per workspace. `environment` holds the billing ledger (lib/payments/ledger.ts). In the manual ledger
+ * `paypalSubscriptionId` is manualSubscriptionId(workspaceId) and `paypalTransactionId` is the operator's reference. */
 export interface BillingSubscription {
-  id: number; workspaceId: number; environment: PayPalEnvironment;
+  id: number; workspaceId: number; environment: BillingLedger;
   planSlug: string; planSnapshot: PlanDefinition | null; paidThrough: Date | null;
   paypalSubscriptionId: string | null; paypalPayerId: string | null;
   status: string; interval: BillingInterval; cancelAtPeriodEnd: boolean; canceledAt: Date | null;
@@ -30,7 +33,7 @@ export interface BillingIntent {
 }
 export interface BillingPayment {
   id: number; paymentKey: string; paypalTransactionId: string; workspaceId: number;
-  environment: PayPalEnvironment; paypalSubscriptionId: string; planVersionId: number;
+  environment: BillingLedger; paypalSubscriptionId: string; planVersionId: number;
   planSlug: string; planSnapshot: PlanDefinition; interval: BillingInterval; currency: string;
   periodStart: Date; periodEnd: Date; paymentTime: Date; amountPaid: number; verifiedAt: Date;
   invalidatedAt: Date | null; invalidationReason: string | null;

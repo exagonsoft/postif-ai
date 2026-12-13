@@ -4,6 +4,7 @@ import { billingSubscriptions, billingIntents, billingPayments, billingGrants, b
 import { allowanceWindow, paidTransactionWindow, replacementCreditAmount } from "./billing-policy";
 import { permanentCredits } from "./ai-credit-wallet";
 import { getPurchasablePlan } from "./billing-catalog";
+import { isCurrentLedger, isManualLedger, currentLedgers, MANUAL_LEDGER } from "./payments/ledger";
 import { BillingBusyError, BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, billingReturnUrl, catalogAmount, getBillingReadiness, getPayPalDispute, getPayPalEnvironment, getPayPalPaymentPolicy, getPayPalPlan, moneyCents, paypalRequest, providerId, requireBilling, trustedPayPalUrl, verifyPayPalPlan, type BillingInterval, type PayPalEvent, type PayPalSubscription, type PayPalTransaction } from "./paypal";
 
 type Connection = typeof db;
@@ -18,12 +19,13 @@ async function leaseWithRetry<T>(key: string, operation: () => Promise<T>, lockD
     await new Promise(resolve => setTimeout(resolve, Math.min(250, remaining)));
   }
 }
-async function locked<T>(workspaceId: number, operation: () => Promise<T>, lockDeadline?: number) {
+/** Serializes every billing change of one workspace, whichever gateway makes it. */
+export async function locked<T>(workspaceId: number, operation: () => Promise<T>, lockDeadline?: number) {
   return leaseWithRetry(`billing:${workspaceId}`, operation, lockDeadline);
 }
 export async function getCreditEpoch(workspaceId: number, connection: Connection = db) {
   const [record] = await connection.find(billingSubscriptions, { workspaceId }, connection === db ? {} : { lock: true });
-  if (record?.environment !== getPayPalEnvironment() || !record?.paidThrough || record.paidThrough <= new Date()) return `expired:${record?.paidThrough?.toISOString() || "never"}`;
+  if (!isCurrentLedger(record?.environment) || !record?.paidThrough || record.paidThrough <= new Date()) return `expired:${record?.paidThrough?.toISOString() || "never"}`;
   return record.creditEpoch;
 }
 function subscription(id: string, deadline?: number) {
@@ -49,6 +51,12 @@ async function stopRenewal(id: string, deadline?: number) {
 async function checkoutLocked(workspaceId: number, planSlug: string, interval: BillingInterval, expectedVersionId?: number, replacePaid = false) {
   const environment = getPayPalEnvironment();
   let [record] = await db.upsert(billingSubscriptions, "workspaceId", { workspaceId, environment }, {});
+  if (isManualLedger(record.environment)) {
+    if (record.paidThrough && record.paidThrough > new Date()) throw new BillingError("This workspace was paid by manual payment and keeps that access until its paid-through date. Purchase a new plan after it ends.", 409);
+    // An expired manual ledger has nothing to reconcile with PayPal: start this purchase from a clean PayPal record.
+    [record] = await db.update(billingSubscriptions, { workspaceId }, { environment, paypalSubscriptionId: null, paypalPayerId: null, status: "inactive",
+      cancelAtPeriodEnd: false, pendingIntentId: null, pendingPlanSlug: null, pendingInterval: null, pendingEffectiveAt: null, updatedAt: new Date() });
+  }
   if (record.environment !== environment && record.paypalSubscriptionId) throw new BillingError("Cancel the subscription in its original PayPal environment before changing environments.", 409);
   if (record.pendingIntentId) {
     const [intent] = await db.find(billingIntents, { id: record.pendingIntentId, workspaceId, environment });
@@ -148,6 +156,11 @@ export async function changeBillingSubscription(workspaceId: number, planSlug: s
     }) : [];
     if (planSlug === "free" && record?.pendingIntentId && !pending) throw new BillingError("Subscription purchase authorization is missing.", 409);
     const paid = !!record?.paidThrough && record.paidThrough > new Date();
+    if (isManualLedger(record?.environment) && record) {
+      if (planSlug !== "free") throw new BillingError("Manual payments do not change plans automatically. Request the new plan and pay it, or wait until the current period ends.", 409);
+      await db.update(billingSubscriptions, { workspaceId }, { cancelAtPeriodEnd: true, canceledAt: new Date(), updatedAt: new Date() });
+      return { message: "Manual payments do not renew automatically. Verified paid access remains until the paid-through date." };
+    }
     if (planSlug === "free" && pending?.replacementPaymentKey) throw new BillingError("Complete the pending replacement before changing this subscription.", 409);
     const unpaidCheckout = pending && !pending.pendingRevision && ["creating", "approval_pending"].includes(pending.state);
     if (planSlug === "free" && !paid && (unpaidCheckout || !record?.paypalSubscriptionId || ["inactive", "APPROVAL_PENDING"].includes(record.status))) {
@@ -229,6 +242,7 @@ export async function changeBillingSubscription(workspaceId: number, planSlug: s
 }
 export async function createBillingPortal(workspaceId: number) {
   const [record] = await db.find(billingSubscriptions, { workspaceId });
+  if (isManualLedger(record?.environment)) throw new BillingError("Manual payments have no provider portal. Contact support to change how you pay.", 409);
   if (!record?.paypalSubscriptionId || record.environment !== getPayPalEnvironment()) throw new BillingError("No PayPal subscription exists for this workspace.", 409);
   return trustedPayPalUrl(`https://${getPayPalEnvironment() === "sandbox" ? "www.sandbox.paypal.com" : "www.paypal.com"}/myaccount/autopay/`);
 }
@@ -269,7 +283,7 @@ async function grantAllowance(tx: Connection, payment: BillingPayment, now: Date
   await tx.update(billingSubscriptions, { workspaceId: payment.workspaceId }, { allowancePeriod: window.start, creditEpoch: grantKey, updatedAt: now });
   return true;
 }
-async function applyPaidPeriod(tx: Connection, payment: BillingPayment, now: Date) {
+export async function applyPaidPeriod(tx: Connection, payment: BillingPayment, now: Date) {
   const [reversed] = await tx.find(billingReversals, { paymentKey: payment.paymentKey });
   if (payment.invalidatedAt || reversed || payment.periodStart > now || payment.periodEnd <= now) return false;
   const [record] = await tx.find(billingSubscriptions, { workspaceId: payment.workspaceId }, { lock: true });
@@ -286,7 +300,10 @@ async function applyPaidPeriod(tx: Connection, payment: BillingPayment, now: Dat
   return grantAllowance(tx, payment, now);
 }
 export async function invalidatePayPalPayment(transactionId: string, reason: string) {
-  const paymentKey = `${getPayPalEnvironment()}:${providerId(transactionId)}`;
+  return invalidatePayment(`${getPayPalEnvironment()}:${providerId(transactionId)}`, reason);
+}
+/** Voids a recorded payment of any ledger: revokes its credits and, when it is the current period, its paid access. */
+export async function invalidatePayment(paymentKey: string, reason: string) {
   await db.insert(billingReversals, { paymentKey, reason }, { ignoreDuplicates: true });
   const [payment] = await db.find(billingPayments, { paymentKey });
   if (!payment) return;
@@ -438,11 +455,11 @@ export async function reconcilePayPalSubscription(id: string, deadline?: number,
 }
 export async function refreshSubscriptionAllowances(options: { now?: Date; limit?: number; deadline?: number; reconcile?: boolean } = {}) {
   const now = options.now || new Date(), limit = Math.max(1, Math.min(options.limit || 100, 500));
-  const records = await db.find(billingSubscriptions, { environment: getPayPalEnvironment() }, { limit, sort: { updatedAt: 1 } });
+  const records = await db.find(billingSubscriptions, { environment: { $in: currentLedgers() } }, { limit, sort: { updatedAt: 1 } });
   let granted = 0, expired = 0, failed = 0;
   for (const record of records) {
     if (options.deadline && Date.now() >= options.deadline) break;
-    if (options.reconcile !== false && getBillingReadiness().configured) {
+    if (options.reconcile !== false && record.environment !== MANUAL_LEDGER && getBillingReadiness().configured) {
       try {
         const [pending] = record.pendingIntentId ? await db.find(billingIntents, { id: record.pendingIntentId }) : [];
         for (const id of new Set([record.paypalSubscriptionId, pending?.paypalSubscriptionId].filter((value): value is string => !!value))) {
@@ -452,7 +469,7 @@ export async function refreshSubscriptionAllowances(options: { now?: Date; limit
     }
     const result = await db.transaction(async tx => {
       const [current] = await tx.find(billingSubscriptions, { workspaceId: record.workspaceId }, { lock: true });
-      const [payment] = await tx.find(billingPayments, { workspaceId: record.workspaceId, environment: getPayPalEnvironment(),
+      const [payment] = await tx.find(billingPayments, { workspaceId: record.workspaceId, environment: current?.environment ?? record.environment,
         paypalSubscriptionId: current?.paypalSubscriptionId, periodStart: { $lte: now }, periodEnd: { $gt: now }, invalidatedAt: null }, { limit: 1, sort: { paymentTime: -1 } });
       if (payment) return await applyPaidPeriod(tx, payment, now) ? "granted" : undefined;
       if (!current?.paidThrough || current.paidThrough <= now) {
@@ -519,7 +536,7 @@ export async function processBillingEvent(event: PayPalEvent, options: { lockDea
 
 export async function getPaidSubscriptionMrr() {
   const now = new Date();
-  const records = await db.find(billingSubscriptions, { environment: getPayPalEnvironment(), paidThrough: { $gt: now } });
+  const records = await db.find(billingSubscriptions, { environment: { $in: currentLedgers() }, paidThrough: { $gt: now } });
   return Math.round(records.reduce((sum, record) => sum + (record.planSnapshot ?
     record.interval === "year" ? record.planSnapshot.annualMonthlyPrice : record.planSnapshot.monthlyPrice : 0), 0) * 100) / 100;
 }

@@ -3,7 +3,7 @@ import { brands, posts, socialAccounts, publishingJobs, workspaces, featureFlags
 import { billingSubscriptions } from "@/db/billing-schema";
 import { publishingReservations } from "@/db/entitlement-schema";
 import { getFreePlan } from "./billing-catalog";
-import { getPayPalEnvironment } from "./paypal";
+import { isCurrentLedger } from "./payments/ledger";
 import { WorkflowError } from "./post-policy";
 
 type Connection = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -16,7 +16,7 @@ export function usagePeriod(now = new Date()) {
 export async function getWorkspaceEntitlements(workspaceId: number, connection: Connection = db) {
   const [subscription] = await connection.find(billingSubscriptions, { workspaceId });
   const candidate = subscription?.planSnapshot;
-  const paid = !!candidate && candidate.slug !== "free" && subscription?.environment === getPayPalEnvironment() && subscription?.paidThrough instanceof Date &&
+  const paid = !!candidate && candidate.slug !== "free" && isCurrentLedger(subscription?.environment) && subscription?.paidThrough instanceof Date &&
     subscription.paidThrough.getTime() > Date.now();
   const plan = paid && candidate ? candidate : await getFreePlan(connection);
   return {

@@ -84,10 +84,14 @@ export function getBillingReadiness(env: NodeJS.ProcessEnv = process.env) {
   const configured = !missing.length && !invalid.length;
   return { enabled: env.BILLING_ENABLED === "true", configured, ready: env.BILLING_ENABLED === "true" && configured, missing, invalid };
 }
+/**
+ * Startup check. Malformed PayPal values always fail; missing ones do not, because the operator may sell through
+ * another gateway (see lib/payments). Checkout readiness still reports them while PayPal is the active gateway.
+ */
 export function validateBillingConfig(env: NodeJS.ProcessEnv = process.env) {
   if (env.BILLING_ENABLED !== "true") return;
   const readiness = getBillingReadiness(env);
-  if (!readiness.configured) throw new BillingError(`Invalid PayPal billing configuration. Missing: ${readiness.missing.join(", ") || "none"}. Invalid: ${readiness.invalid.join(", ") || "none"}.`);
+  if (readiness.invalid.length) throw new BillingError(`Invalid PayPal billing configuration. Invalid: ${readiness.invalid.join(", ")}.`);
 }
 export function requireBilling() {
   const readiness = getBillingReadiness();

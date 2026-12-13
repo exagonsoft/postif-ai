@@ -19,6 +19,9 @@ registerHooks({
       };
       if (modules[specifier]) return { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(modules[specifier])}` };
     }
+    // No saved gateway choice: the deployment keeps PayPal configured from the environment.
+    if (context.parentURL?.endsWith("/src/lib/payments/settings.ts") && specifier === "@/db") return { shortCircuit: true,
+      url: `data:text/javascript,${encodeURIComponent("export const db={async find(){return [];}};")}` };
     if (context.parentURL?.endsWith("/src/app/app/social/page.tsx")) {
       const modules = {
         "@/db": "export const db={async find(){return [];}};",

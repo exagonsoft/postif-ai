@@ -4,7 +4,7 @@ import { NotificationSettings } from "@/components/NotificationSettings";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthContext } from "@/lib/auth";
-import { getBillingReadiness } from "@/lib/paypal";
+import { getCheckoutReadiness } from "@/lib/payments/settings";
 import { ShieldCheck, KeyRound, Server, ArrowRight } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export default async function SettingsPage() {
     redirect("/login");
   }
 
-  const billingReady = getBillingReadiness().ready;
+  const billingReady = (await getCheckoutReadiness()).ready;
   const envChecks = [
     {
       name: t("customer.environment.mongo"),

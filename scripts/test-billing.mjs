@@ -18,6 +18,7 @@ registerHooks({
         return structuredClone(mapping);
       }
       export async function getFreePlan() {return structuredClone(globalThis.__paypalFree);}
+      export async function getPurchasableLocalPlan() { throw new Error('Manual payments are not exercised by this PayPal suite'); }
     ` };
     if (url.endsWith("/src/lib/auth.ts")) return { format: "module", shortCircuit: true, source: "export async function getAuthContext(){return globalThis.__paypalContext;}" };
     return nextLoad(url, context);
@@ -156,7 +157,10 @@ function fixture(t) {
 
 test("PayPal configuration is explicit, Sandbox defaults safely and errors contain names only", () => {
   assert.equal(getBillingReadiness({}).enabled, false);
-  assert.throws(() => validateBillingConfig({ BILLING_ENABLED: "true" }), /PAYPAL_CLIENT_SECRET/);
+  // Missing PayPal values no longer block startup (another gateway may be active); malformed ones still do.
+  assert.doesNotThrow(() => validateBillingConfig({ BILLING_ENABLED: "true" }));
+  assert.throws(() => validateBillingConfig({ BILLING_ENABLED: "true", PAYPAL_ENVIRONMENT: "production" }), /PAYPAL_ENVIRONMENT/);
+  assert.throws(() => validateBillingConfig({ BILLING_ENABLED: "true", BILLING_APP_URL: "http://insecure.example" }), /BILLING_APP_URL/);
   assert.doesNotThrow(() => validateBillingConfig({ BILLING_ENABLED: "false" }));
   const env = { BILLING_ENABLED: "true", BILLING_APP_URL: "https://app.example.test", PAYPAL_CLIENT_ID: "offline", PAYPAL_CLIENT_SECRET: "secret-marker", PAYPAL_WEBHOOK_ID: "webhook" };
   assert.equal(getBillingReadiness(env).ready, true);

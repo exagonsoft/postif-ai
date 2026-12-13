@@ -81,7 +81,9 @@ assert.throws(() => serializeAmplifyEnvironment({ ...env, MEDIA_STORAGE_PROVIDER
 assert.throws(() => serializeAmplifyEnvironment({ ...env, APP_URL: "http://localhost:3000" }), /HTTPS on Amplify/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, WORKER_SECRET: "too-short" }), /32 characters/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, VAPID_PUBLIC_KEY: "incomplete" }), /VAPID/);
-assert.throws(() => serializeAmplifyEnvironment({ ...env, BILLING_ENABLED: "true" }), /billing configuration/);
+// Billing may run on manual payments, so missing PayPal values are allowed; malformed ones still stop the build.
+assert.doesNotThrow(() => serializeAmplifyEnvironment({ ...env, BILLING_ENABLED: "true" }));
+assert.throws(() => serializeAmplifyEnvironment({ ...env, BILLING_ENABLED: "true", PAYPAL_ENVIRONMENT: "production" }), /billing configuration/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\nMONGODB_URI=other" }), /single-line|MAIL_FROM/);
 assert.equal(parse(serializeAmplifyEnvironment({ ...env, SMTP_URL: "   ", MAIL_FROM: "   " })).SMTP_URL, undefined);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\0value" }), /single-line|MAIL_FROM/);

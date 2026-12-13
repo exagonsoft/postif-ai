@@ -63,7 +63,11 @@ export default async function RootLayout({
       data-theme={initialTheme}
       suppressHydrationWarning
     >
-      <body className="min-h-screen antialiased selection:bg-violet-500/30 selection:text-violet-200">
+      {/* Browser extensions such as Grammarly add attributes to <body> before React loads. */}
+      <body
+        className="min-h-screen antialiased selection:bg-violet-500/30 selection:text-violet-200"
+        suppressHydrationWarning
+      >
         <AppLanguageProvider
           initialLocale={locale}
           initialMessages={translations[locale]}

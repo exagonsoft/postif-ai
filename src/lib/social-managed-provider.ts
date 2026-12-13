@@ -7,6 +7,7 @@ import type { ManagedSocialDestination } from "./social-managed-types";
 import { facebookDiagnosticRequest, facebookDiagnosticsEnabled, reportFacebookAuthorization, reportFacebookGrantCheck, reportFacebookPageDiscovery, reportFacebookPageRestrictions, reportFacebookPageTasks, reportFacebookPermissions } from "./facebook-oauth-diagnostics";
 import { instagramDiagnosticRequest } from "./instagram-oauth-diagnostics";
 import { threadsDiagnosticRequest } from "./threads-oauth-diagnostics";
+import { reportXProfileFailure, reportXScopes, reportXTokenFailure } from "./x-oauth-diagnostics";
 
 export class ManagedSocialOAuthError extends SocialProviderError {
   constructor(public code: string, status = 400) { super(code, status); }
@@ -174,7 +175,10 @@ export async function instagramAssignedAccounts(credentials: CustomerCredentials
 
 async function discoverOtherDestinations(platform: Exclude<SocialPlatform, "facebook">, settings: Omit<CustomerCredentials, "accessToken">,
   grant: { code: string; verifier: string; callbackScopes?: string[] }, organizations: boolean, deadline: number): Promise<AuthorizedSocialDestination[]> {
-  const credentials = await exchangeSocialToken(platform, { ...settings, accessToken: "pending-authorization" }, grant, deadline);
+  const credentials = await exchangeSocialToken(platform, { ...settings, accessToken: "pending-authorization" }, grant, deadline).catch(error => {
+    if (platform === "x") reportXTokenFailure(error);
+    throw error;
+  });
   const requested = managedScopes(platform, !!settings.analyticsEnabled, organizations);
   const linkedInScopes = platform === "linkedin" ? await inspectLinkedInToken(credentials, deadline) : undefined;
   const tiktokScopes = platform === "tiktok" && credentials.grantedScopes !== undefined
@@ -189,6 +193,7 @@ async function discoverOtherDestinations(platform: Exclude<SocialPlatform, "face
   const unknownPermissions = platform === "tiktok" && credentials.grantedScopes && grant.callbackScopes
     ? requested.filter(scope => credentials.grantedScopes!.includes(scope) && !grant.callbackScopes!.includes(scope))
     : unknown ? requested : [];
+  if (platform === "x") reportXScopes(credentials.grantedScopes, requested);
   if (platform === "tiktok") {
     const missing = !permissions.includes("user.info.basic") || !permissions.some(scope => scope === "video.publish" || scope === "video.upload") ||
       settings.analyticsEnabled && !permissions.includes("user.info.stats");
@@ -287,6 +292,9 @@ async function discoverOtherDestinations(platform: Exclude<SocialPlatform, "face
   }
   const verified = platform === "threads"
     ? await threadsDiagnosticRequest("account_discovery", () => verifyCustomerConnection(platform, credentials))
-    : await verifyCustomerConnection(platform, credentials);
+    : await verifyCustomerConnection(platform, credentials).catch(async error => {
+      if (platform === "x") await reportXProfileFailure(credentials.accessToken);
+      throw error;
+    });
   return [withIdentity(verified.credentials.accountId!, verified.name, verified.handle, platform === "linkedin" ? "member" : "account", { accountId: verified.credentials.accountId })];
 }

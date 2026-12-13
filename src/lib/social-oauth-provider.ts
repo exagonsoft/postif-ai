@@ -255,6 +255,10 @@ export async function inspectLinkedInToken(input: CustomerCredentials, deadline 
   if (result.expires_at !== undefined && result.expires_at * 1000 <= Date.now()) throw new LinkedInOAuthRequestError("token_introspection", 401, "expired");
   return result.scope === undefined ? undefined : result.scope.split(/[,\s]+/).filter(Boolean);
 }
+// X reports the requested media.write scope as "media" in token responses.
+function normalizeGrantedScopes(platform: SocialPlatform, scopes: string[]) {
+  return platform === "x" ? [...new Set(scopes.map(scope => scope === "media" ? "media.write" : scope))] : scopes;
+}
 async function exchangeWithClient(platform: SocialPlatform, credentials: CustomerCredentials, grant: { code: string; verifier: string } | { refresh: true }, deadline: number) {
   const config = oauthConfig(platform);
   if (!credentials.clientId || (platform !== "x" && !credentials.clientSecret)) throw new SocialProviderError("Configure your own OAuth client ID and required client secret before authorizing or renewing.", 422);
@@ -297,7 +301,7 @@ async function exchangeWithClient(platform: SocialPlatform, credentials: Custome
     ...(credentials.oauthMode === "managed" && platform === "tiktok"
       ? { grantedScopes: tiktokScopes }
       : data.scope !== undefined && credentials.oauthMode === "managed" && (platform === "linkedin" || !!data.scope)
-        ? { grantedScopes: data.scope.split(/[,\s]+/).filter(Boolean) } : {}),
+        ? { grantedScopes: normalizeGrantedScopes(platform, data.scope.split(/[,\s]+/).filter(Boolean)) } : {}),
     expiresAt: new Date(Date.now() + data.expires_in * 1000).toISOString(), ...(refreshSeconds !== undefined
       ? { refreshExpiresAt: new Date(Date.now() + refreshSeconds * 1000).toISOString() }
       : data.refresh_token_expires_at !== undefined ? { refreshExpiresAt: new Date(data.refresh_token_expires_at * 1000).toISOString() } : {}) });

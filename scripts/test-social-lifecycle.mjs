@@ -1237,6 +1237,13 @@ test("managed X OAuth binds the exact callback, PKCE verifier and confirmed scop
   assert.deepEqual(destination.permissions, requested);
   assert.deepEqual(destination.credentials.grantedScopes, requested);
 
+  // Real X token responses report the requested media.write scope as "media", in any order.
+  tokenScope = "offline.access tweet.write media users.read tweet.read";
+  const [realShape] = await discover();
+  assert.deepEqual([...realShape.permissions].sort(), [...requested].sort());
+  assert.ok(realShape.credentials.grantedScopes.includes("media.write"));
+  assert.ok(!realShape.credentials.grantedScopes.includes("media"));
+
   for (const scope of [undefined, requested.filter(value => value !== "media.write").join(" ")]) {
     tokenScope = scope;
     calls = [];

@@ -17,30 +17,40 @@ export default async function AnalyticsPage() {
     if (!ctx || !ctx.workspace) {
         redirect("/login");
     }
-    const [snapshots, providerSnapshots, statuses, channels, workspacePosts, jobs] = await Promise.all([
-      db.find(analyticsSnapshots, { workspaceId: ctx.workspace.id, isSampleData: false }, {}),
-      db.find(socialEngagementSnapshots, { workspaceId: ctx.workspace.id, isSampleData: false }, { sort: { capturedAt: -1 }, limit: 500 }),
-      db.find(socialLifecycleStatuses, { workspaceId: ctx.workspace.id }),
-      db.find(socialAccounts, { workspaceId: ctx.workspace.id }),
-      db.find(posts, { workspaceId: ctx.workspace.id }, { sort: { publishedAt: -1 }, limit: 200 }),
-      db.find(publishingJobs, { workspaceId: ctx.workspace.id }),
-    ]);
-    const { features } = await getWorkspaceEntitlements(ctx.workspace.id);
-    const connectedChannels = channels.filter(channel =>
-      channel.status === "connected" && ["customer_credentials", "managed_oauth"].includes(channel.integrationMode));
+    const workspaceId = ctx.workspace.id;
     const monthStart = new Date();
     monthStart.setUTCDate(1);
     monthStart.setUTCHours(0, 0, 0, 0);
-    const completedJobs = jobs.filter(job => job.status === "completed");
-    const failedJobs = jobs.filter(job => job.status === "failed");
-    const publishedThisMonth = new Set(completedJobs
-      .filter(job => job.executedAt && job.executedAt >= monthStart)
-      .map(job => job.postId)).size;
-    const postById = new Map(workspacePosts.map(post => [post.id, post]));
-    const publicationRows = jobs
+    type JobRow = { id: number; postId: number; platform: string; status: string; errorMessage: string | null; date: Date };
+    // Job totals are counted and the newest 100 publications are selected in MongoDB, instead of loading every job.
+    const [snapshots, providerSnapshots, statuses, channels, completedCount, failedCount, [monthly], recentJobs] = await Promise.all([
+      db.find(analyticsSnapshots, { workspaceId, isSampleData: false }, {}),
+      db.find(socialEngagementSnapshots, { workspaceId, isSampleData: false }, { sort: { capturedAt: -1 }, limit: 500 }),
+      db.find(socialLifecycleStatuses, { workspaceId }),
+      db.find(socialAccounts, { workspaceId }),
+      db.count(publishingJobs, { workspaceId, status: "completed" }),
+      db.count(publishingJobs, { workspaceId, status: "failed" }),
+      db.aggregate<{ posts: number }>(publishingJobs, [
+        { $match: { workspaceId, status: "completed", executedAt: { $gte: monthStart } } },
+        { $group: { _id: "$postId" } },
+        { $count: "posts" },
+      ]),
+      db.aggregate<JobRow>(publishingJobs, [
+        { $match: { workspaceId } },
+        { $project: { _id: 0, id: 1, postId: 1, platform: 1, status: 1, errorMessage: 1, date: { $ifNull: ["$executedAt", "$scheduledFor"] } } },
+        { $sort: { date: -1, id: -1 } },
+        { $limit: 100 },
+      ]),
+    ]);
+    const { features } = await getWorkspaceEntitlements(workspaceId);
+    const connectedChannels = channels.filter(channel =>
+      channel.status === "connected" && ["customer_credentials", "managed_oauth"].includes(channel.integrationMode));
+    const publishedThisMonth = monthly?.posts ?? 0;
+    const jobPosts = await db.find(posts, { workspaceId, id: { $in: [...new Set(recentJobs.map(job => job.postId))] } },
+      { projection: { id: 1, title: 1, contentType: 1 } });
+    const postById = new Map(jobPosts.map(post => [post.id, post]));
+    const publicationRows = recentJobs
       .filter(job => postById.has(job.postId))
-      .sort((a, b) => (b.executedAt ?? b.scheduledFor).getTime() - (a.executedAt ?? a.scheduledFor).getTime())
-      .slice(0, 100)
       .map(job => {
         const post = postById.get(job.postId)!;
         return {
@@ -51,7 +61,7 @@ export default async function AnalyticsPage() {
           platform: job.platform,
           status: job.status,
           errorMessage: job.errorMessage,
-          date: (job.executedAt ?? job.scheduledFor).toISOString(),
+          date: job.date.toISOString(),
         };
       });
     return (<div className="space-y-6">
@@ -97,8 +107,8 @@ export default async function AnalyticsPage() {
         }))}
         publications={publicationRows}
         publicationStats={{
-          completed: completedJobs.length,
-          failed: failedJobs.length,
+          completed: completedCount,
+          failed: failedCount,
           publishedThisMonth,
         }}
         snapshots={snapshots.map((s) => ({

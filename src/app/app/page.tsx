@@ -19,19 +19,23 @@ export default async function DashboardOverviewPage() {
     }
     const wsId = ctx.workspace.id;
     const [{ plan }, usage] = await Promise.all([getWorkspaceEntitlements(wsId), getPublishingUsage(wsId)]);
-    const [wsSocials, wsPosts, wsJobs, wsMetrics, [agentCfg], wsAgentActions] = await Promise.all([
+    // The overview shows 4 upcoming + 4 recently published posts and 3 agent actions, plus counts:
+    // fetch exactly those (newest first, matching the previous in-memory selection) and count in MongoDB.
+    const postSummary = { id: 1, title: 1, status: 1, platforms: 1, scheduledAt: 1, publishedAt: 1, createdByAgent: 1, createdAt: 1 };
+    const [wsSocials, upcomingPosts, publishedPosts, scheduledCount, pendingApprovals, completedJobs, finishedJobs, wsMetrics, [agentCfg], wsAgentActions] = await Promise.all([
         db.find(socialAccounts, eq("workspaceId", wsId), {}),
-        db.find(posts, eq("workspaceId", wsId), { sort: { createdAt: -1 } }),
-        db.find(publishingJobs, eq("workspaceId", wsId), {}),
+        db.find(posts, { workspaceId: wsId, status: { $in: ["scheduled", "approved", "pending_approval"] } }, { sort: { createdAt: -1 }, limit: 4, projection: postSummary }),
+        db.find(posts, { workspaceId: wsId, status: "published" }, { sort: { createdAt: -1 }, limit: 4, projection: postSummary }),
+        db.count(posts, { workspaceId: wsId, status: "scheduled" }),
+        db.count(posts, { workspaceId: wsId, status: "pending_approval" }),
+        db.count(publishingJobs, { workspaceId: wsId, status: "completed" }),
+        db.count(publishingJobs, { workspaceId: wsId, status: { $in: ["completed", "failed"] } }),
         db.find(analyticsSnapshots, { workspaceId: wsId, isSampleData: false }, {}),
         db.find(agentConfigurations, eq("workspaceId", wsId), {}),
-        db.find(agentActions, eq("workspaceId", wsId), { sort: { createdAt: -1 } }),
+        db.find(agentActions, eq("workspaceId", wsId), { sort: { createdAt: -1 }, limit: 3 }),
     ]);
+    const wsPosts = [...upcomingPosts, ...publishedPosts];
     const connectedChannels = wsSocials.filter((s) => s.status === "connected" && ["customer_credentials", "managed_oauth"].includes(s.integrationMode)).length;
-    const scheduledCount = wsPosts.filter((p) => p.status === "scheduled").length;
-    const pendingApprovals = wsPosts.filter((p) => p.status === "pending_approval").length;
-    const completedJobs = wsJobs.filter((j) => j.status === "completed").length;
-    const finishedJobs = wsJobs.filter((j) => j.status === "completed" || j.status === "failed").length;
     const successRate = finishedJobs > 0 ? formatNumber(completedJobs / finishedJobs, { style: "percent", maximumFractionDigits: 0 }) : t("customer.text.5");
     const totalAudience = wsSocials.reduce((acc, s) => acc + s.followersCount, 0);
     const kpis = [

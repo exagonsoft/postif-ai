@@ -29,10 +29,12 @@ export default async function ApplicationLayout({ children, }: {
         return <PlatformAdminShell user={{ name: ctx.user.name, email: ctx.user.email }}>{children}</PlatformAdminShell>;
     }
     if (!ctx.workspace) redirect("/login");
-    const wsNotifications = await db.find(notifications, and(eq("workspaceId", ctx.workspace.id), or(eq("userId", ctx.user.id), isNull("userId"))), { limit: 12, sort: { createdAt: -1 } });
-    const wsPosts = await db.find(posts, eq("workspaceId", ctx.workspace.id), {});
-    const pendingApprovalsCount = wsPosts.filter((p) => p.status === "pending_approval").length;
-    const invitations = await db.find(workspaceMembers, { invitedEmail: ctx.user.email, status: "invited" }, { limit: 1 });
+    // Runs on every app page: independent, bounded queries in parallel; counts stay in the database.
+    const [wsNotifications, pendingApprovalsCount, invitations] = await Promise.all([
+        db.find(notifications, and(eq("workspaceId", ctx.workspace.id), or(eq("userId", ctx.user.id), isNull("userId"))), { limit: 12, sort: { createdAt: -1 } }),
+        db.count(posts, { workspaceId: ctx.workspace.id, status: "pending_approval" }),
+        db.find(workspaceMembers, { invitedEmail: ctx.user.email, status: "invited" }, { limit: 1 }),
+    ]);
     return (<AppShell user={{
             id: ctx.user.id,
             name: ctx.user.name,

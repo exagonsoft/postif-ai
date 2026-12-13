@@ -90,7 +90,7 @@ test("website extraction keeps brand facts and drops scripts, styles and navigat
 
 async function mount(props) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: "https://app.example.test/onboarding" });
-  const globals = { window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
+  const globals = { window: dom.window, self: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   const oldFetch = globalThis.fetch;
@@ -133,88 +133,178 @@ async function mount(props) {
   };
 }
 
-test("a Free user without a key gets 3 short steps, can skip AI and finish with a manual profile", async () => {
+const { emptyBrandIntelligence } = await import("../src/lib/brand-intelligence.ts");
+
+const site = { url: "https://aurora.coffee/", languages: ["en"], ctas: ["Order now"], socialLinks: ["https://instagram.com/aurora"], pages: [
+  { url: "https://aurora.coffee/", kind: "home", title: "Aurora Coffee", description: "", headings: [], text: "Office coffee plans and the Barista Kit." },
+  { url: "https://aurora.coffee/products", kind: "products", title: "Products | Aurora", description: "", headings: [], text: "Office coffee plans. Barista Kit." },
+] };
+function analysed(overrides = {}) {
+  const profile = emptyBrandIntelligence("en");
+  profile.identity.summary = { value: "Aurora roasts coffee for offices.", source: "website" };
+  profile.identity.primaryIndustry = { value: "Coffee roasting", source: "website" };
+  profile.identity.secondaryIndustries = ["Office services"];
+  profile.offerings = [
+    { id: "office-coffee-plans", name: "Office coffee plans", description: "Weekly deliveries for teams.", category: "Subscription", url: "https://aurora.coffee/products",
+      audience: "", valueProposition: "", benefits: [], status: "available", source: "website", sourceUrls: ["https://aurora.coffee/products"] },
+    { id: "barista-kit", name: "Barista Kit", description: "Home brewing set.", category: "Product", url: "", audience: "", valueProposition: "", benefits: [],
+      status: "available", source: "website", sourceUrls: [] },
+  ];
+  profile.audience.primary = { value: "Office managers of remote teams", source: "inferred" };
+  profile.voice = { ...profile.voice, tone: "Friendly & Conversational", personality: ["Warm"] };
+  profile.evidence = { websiteUrl: "https://aurora.coffee/", websiteRead: true, pages: site.pages.map(({ url, title, kind }) => ({ url, title, kind })), socialLinks: site.socialLinks, languages: ["en"] };
+  profile.generatedAt = "2026-12-13T00:00:00.000Z";
+  return { ...profile, ...overrides };
+}
+const strategy = { ...emptyBrandIntelligence("en").strategy, objectives: ["Sales", "Community engagement"], summary: "Teach better office coffee.",
+  pillars: [{ name: "Origins", why: "Shows the sourcing" }, { name: "Brewing", why: "Useful tips" }], topics: ["Cold brew for teams"], hashtags: ["#officecoffee"],
+  distribution: [{ label: "Origins", perWeek: 2 }] };
+const pipeline = (url, body) => body.action === "read_website" ? { ok: true, website: site }
+  : body.action === "analyze" ? { ok: true, profile: analysed() } : body.action === "strategy" ? { ok: true, strategy } : { ok: true };
+const actions = view => view.requests.map(request => request.body.action);
+const section = (view, id) => view.container.querySelector(`[data-brand-section=${id}]`);
+async function openSection(view, id) { if (!section(view, id).querySelector("[data-regenerate], input, textarea, fieldset")) await view.click(section(view, id).querySelector("button")); }
+async function startDiscovery(view, { name = "Aurora Coffee", website = "aurora.coffee", notes = "" } = {}) {
+  const [nameInput, websiteInput] = view.container.querySelectorAll("#onboarding-brand input");
+  await view.type(nameInput, name);
+  if (website) await view.type(websiteInput, website);
+  if (notes) await view.type(view.container.querySelector("#onboarding-brand textarea"), notes);
+  await view.click(view.container.querySelector("[data-onboarding=next]"));
+}
+
+test("a Free user without a key can skip AI, complete the profile by hand and add an offering", async () => {
   const view = await mount({});
   try {
-    assert.match(view.container.textContent, /Step 1 of 3/);
-    const next = () => view.container.querySelector("[data-onboarding=next]");
-    assert.equal(next().disabled, true, "brand name is required");
-    const [name, website] = view.container.querySelectorAll("#onboarding-brand input");
-    await view.type(name, "Aurora Coffee");
-    await view.type(website, "aurora.coffee");
-    await view.type(view.container.querySelector("#onboarding-brand textarea"), "Specialty coffee for offices");
-    assert.equal(next().disabled, false);
-    await view.click(next());
-    assert.match(view.container.textContent, /Step 2 of 3/);
-    assert.equal(next().textContent.trim(), text("onboarding.ai.later"));
+    assert.match(view.container.textContent, /Step 1 of 4/);
+    assert.equal(view.container.querySelector("[data-onboarding=next]").disabled, true, "brand name is required");
+    await startDiscovery(view, { notes: "Specialty coffee for offices" });
+    assert.match(view.container.textContent, /Step 2 of 4/);
+    assert.equal(view.container.querySelector("[data-onboarding=next]").textContent.trim(), text("onboarding.ai.later"));
     assert.equal(view.container.querySelector('[role="radiogroup"]'), null, "no fake choice when the plan allows one AI mode");
-    await view.click(next());
-    assert.match(view.container.textContent, /Step 3 of 3/);
+    await view.click(view.container.querySelector("[data-onboarding=next]"));
+    assert.match(view.container.textContent, /Step 3 of 4/);
     assert.ok(view.container.textContent.includes(text("onboarding.profile.manualNote")));
     assert.equal(view.requests.length, 0, "no AI call without AI access");
-    assert.ok([...view.container.querySelectorAll('[aria-pressed="true"]')].some(item => item.textContent === translate("en", "customer.text.160")), "a tone is preselected");
-    assert.equal(view.container.querySelector("textarea").value, "Specialty coffee for offices", "the customer's description seeds the offer");
-    await view.click([...view.container.querySelectorAll("button")].find(item => item.textContent === translate("en", "customer.text.149")));
+    assert.equal(view.container.querySelector("[data-regenerate]"), null, "no regeneration without AI");
+    assert.equal(section(view, "identity").querySelector("textarea").value, "Specialty coffee for offices", "the customer's description seeds the summary");
+    await view.click(view.container.querySelector("[data-add-offering]"));
+    await view.type(view.container.querySelector("[data-offering] input"), "Office coffee plans");
+    await openSection(view, "objectives");
+    await view.click(view.button(text("onboarding.goal.awareness")));
+    await view.click(view.container.querySelector("[data-onboarding=next]"));
+    assert.match(view.container.textContent, /Step 4 of 4/);
+    assert.ok(view.container.querySelector("[data-onboarding=summary]").textContent.includes("Office coffee plans"));
     await view.click(view.container.querySelector("[data-onboarding=finish]"));
     const [finish] = view.requests;
-    assert.equal(finish.url, "/api/onboarding");
     assert.equal(finish.body.action, "complete");
     assert.equal(finish.body.workspaceName, "Aurora Coffee", "workspace follows the brand name by default");
-    assert.equal(finish.body.industry, "B2B SaaS");
     assert.deepEqual(finish.body.marketingGoals, ["Brand awareness"]);
+    assert.equal(finish.body.tone, "Friendly & Conversational");
+    assert.match(finish.body.productsServices, /Office coffee plans/);
+    assert.equal(finish.body.intelligence.offerings[0].source, "user");
+    assert.equal(finish.body.intelligence.identity.summary.source, "user");
     assert.equal(finish.body.planSlug, "free");
     assert.deepEqual(view.navigation, ["/app"]);
   } finally { await view.close(); }
 });
 
-test("a saved key skips the AI step and the profile is generated automatically once", async () => {
+test("with AI ready the real stages run in order and the reviewed profile is what gets saved", async () => {
   const view = await mount({ hasOwnKey: true });
   try {
-    assert.match(view.container.textContent, /Step 1 of 2/);
-    view.respond((url, body) => body.action === "discover" ? { ok: true, discovery: {
-      industry: "Coffee roasting", description: "Aurora roasts coffee.", productsServices: "Office coffee plans", targetAudience: "Remote teams",
-      brandVoice: "Warm", tone: "Friendly & Conversational", initialStrategy: "Weekly tips", contentPillars: ["Origins", "Brewing"],
-      suggestedHashtags: ["#coffee"], marketingGoals: ["Sales", "Community engagement"] }, website: { requested: true, read: true, title: "Aurora Coffee" } } : { ok: true });
-    await view.type(view.container.querySelector("#onboarding-brand input"), "Aurora Coffee");
+    assert.match(view.container.textContent, /Step 1 of 3/);
+    view.respond(pipeline);
+    await startDiscovery(view, { notes: "We also sell the Barista Kit" });
+    assert.deepEqual(actions(view), ["read_website", "analyze", "strategy"]);
+    assert.equal(view.requests[1].body.website.pages.length, 2, "the pages read are what the analysis receives");
+    assert.equal(view.requests[1].body.notes, "We also sell the Barista Kit");
+    assert.equal(view.requests[2].body.profile.offerings.length, 2, "the strategy is built from the analysed profile");
+    const text_ = view.container.textContent;
+    for (const value of ["Office coffee plans", "Barista Kit", text("brandIntel.source.website"), translate("en", "brandIntel.pagesRead", { count: "2" })]) assert.ok(text_.includes(value), value);
+    for (const stage of view.container.querySelectorAll("[data-stage]")) assert.equal(stage.dataset.status, "done", stage.dataset.stage);
+    // Going back and forward with the same details does not pay for a second analysis.
+    await view.click(view.button(text("onboarding.back")));
     await view.click(view.container.querySelector("[data-onboarding=next]"));
-    assert.equal(view.requests.filter(request => request.body.action === "discover").length, 1);
-    assert.ok(view.container.textContent.includes(translate("en", "onboarding.profile.siteRead", { title: "Aurora Coffee" })));
-    assert.ok(view.container.textContent.includes("Origins"));
-    await view.click(view.container.querySelector("[data-onboarding=finish]"));
+    assert.equal(actions(view).length, 3);
+    // Removing an offering the AI found is respected.
+    await view.click(view.container.querySelector('[data-offering="barista-kit"] button[aria-label]'));
+    await view.click(view.container.querySelector("[data-onboarding=next]"));
+    await view.click(view.container.querySelector("[data-activate=post]"));
     const finish = view.requests.find(request => request.body.action === "complete");
+    assert.deepEqual(finish.body.intelligence.offerings.map(item => item.name), ["Office coffee plans"]);
+    assert.ok(finish.body.intelligence.edited.includes("offerings"));
     assert.deepEqual(finish.body.marketingGoals, ["Sales", "Community engagement"]);
     assert.equal(finish.body.industry, "Coffee roasting");
     assert.deepEqual(finish.body.contentPillars, ["Origins", "Brewing"]);
-    // Going back and forward with the same details does not pay for a second generation.
-    assert.equal(view.requests.filter(request => request.body.action === "discover").length, 1);
+    assert.deepEqual(view.navigation, ["/app/studio"], "each activation action saves and opens its page");
+  } finally { await view.close(); }
+});
+
+test("an unreadable website and a failed strategy leave a usable profile with retries", async () => {
+  const view = await mount({ hasOwnKey: true });
+  try {
+    let strategyCalls = 0;
+    view.respond((url, body) => body.action === "read_website" ? { ok: true, website: null }
+      : body.action === "analyze" ? { ok: true, profile: analysed({ evidence: { ...analysed().evidence, websiteRead: false, pages: [] } }) }
+      : body.action === "strategy" ? (++strategyCalls === 1 ? [502, { error: "The AI provider timed out.", code: "AI_REQUEST_FAILED", safeToRetry: true }] : { ok: true, strategy })
+      : { ok: true });
+    await startDiscovery(view);
+    const status = id => view.container.querySelector(`[data-stage=${id}]`).dataset.status;
+    assert.equal(status("website"), "failed");
+    assert.equal(status("analysis"), "done", "analysis continues without the website");
+    assert.equal(view.requests[1].body.website, null);
+    assert.equal(status("strategy"), "failed");
+    assert.ok(view.container.textContent.includes(text("onboarding.stage.websiteFailed")));
+    assert.ok(view.container.textContent.includes("Office coffee plans"), "what succeeded is shown");
+    await view.click(view.container.querySelector("[data-retry=strategy]"));
+    const retry = view.requests.at(-1);
+    assert.equal(retry.body.action, "strategy");
+    assert.equal(retry.body.attempt, 1, "a deliberate retry is a new request");
+    assert.equal(status("strategy"), "done");
+    assert.equal(actions(view).filter(action => action === "analyze").length, 1, "retrying the strategy does not repeat the analysis");
+  } finally { await view.close(); }
+});
+
+test("regenerating one section replaces only that section and keeps edits elsewhere", async () => {
+  const view = await mount({ hasOwnKey: true });
+  try {
+    view.respond((url, body) => body.action === "regenerate"
+      ? { ok: true, section: "voice", profile: { ...body.profile, identity: analysed().identity, voice: { ...body.profile.voice, tone: "Bold & Provocative", personality: ["Daring"] } } }
+      : pipeline(url, body));
+    await startDiscovery(view);
+    const summary = section(view, "identity").querySelector("textarea");
+    await view.type(summary, "Our own words about Aurora.");
+    await openSection(view, "voice");
+    await view.click(view.container.querySelector("[data-regenerate=voice]"));
+    const request = view.requests.at(-1);
+    assert.equal(request.body.section, "voice");
+    assert.equal(request.body.profile.identity.summary.value, "Our own words about Aurora.", "the current edits travel with the request");
+    assert.equal(section(view, "identity").querySelector("textarea").value, "Our own words about Aurora.", "the identity edit is kept");
+    assert.ok(section(view, "voice").textContent.includes("Daring"));
+    assert.equal(section(view, "voice").querySelector('[aria-pressed="true"]').textContent, translate("en", "customer.text.162"));
   } finally { await view.close(); }
 });
 
 test("AI that turns out to be unavailable falls back to the manual profile without an error toast", async () => {
   const view = await mount({ hasOwnKey: true });
   try {
-    view.respond(() => [409, { code: "AI_UNAVAILABLE", error: "Configure a valid OpenAI key in workspace settings." }]);
-    await view.type(view.container.querySelector("#onboarding-brand input"), "Aurora Coffee");
-    await view.click(view.container.querySelector("[data-onboarding=next]"));
+    view.respond((url, body) => body.action === "read_website" ? { ok: true, website: site } : [409, { code: "AI_UNAVAILABLE", error: "Configure a valid OpenAI key in workspace settings." }]);
+    await startDiscovery(view);
     assert.ok(view.container.textContent.includes(text("onboarding.profile.aiUnavailable")));
-    assert.equal(view.container.querySelector("[data-onboarding=finish]").disabled, false);
+    assert.equal(view.container.querySelector("[data-onboarding=next]").disabled, false);
     assert.equal(globalThis.__onboardingToasts.length, 0);
   } finally { await view.close(); }
 });
 
-test("entering a key verifies it through the existing AI settings endpoint before generating", async () => {
+test("entering a key verifies it through the existing AI settings endpoint before analysing", async () => {
   const view = await mount({});
   try {
-    view.respond((url, body) => url === "/api/billing" ? { ok: true } : body.action === "discover" ? { ok: true, discovery: {
-      industry: "", description: "", productsServices: "", targetAudience: "", brandVoice: "", tone: "Bold & Provocative", initialStrategy: "",
-      contentPillars: [], suggestedHashtags: [] }, website: { requested: false, read: false, title: null } } : { ok: true });
-    await view.type(view.container.querySelector("#onboarding-brand input"), "Aurora Coffee");
-    await view.click(view.container.querySelector("[data-onboarding=next]"));
+    view.respond((url, body) => url === "/api/billing" ? { ok: true } : pipeline(url, body));
+    await startDiscovery(view, { website: "" });
     await view.type(view.container.querySelector('input[type="password"]'), "sk-proj-not-a-real-key");
     await view.click(view.button(text("onboarding.ai.saveContinue")));
     assert.deepEqual(view.requests[0], { url: "/api/billing", body: { action: "save_ai_config", mode: "byok", apiKey: "sk-proj-not-a-real-key" } });
-    assert.equal(view.requests[1].body.action, "discover");
-    assert.match(view.container.textContent, /Step 3 of 3/);
-    assert.equal(view.container.querySelector('[aria-pressed="true"]')?.textContent, translate("en", "customer.text.162"));
+    assert.deepEqual(actions(view).slice(1), ["analyze", "strategy"], "no website, no website request");
+    assert.equal(view.container.querySelector("[data-stage=website]").dataset.status, "skipped");
+    assert.match(view.container.textContent, /Step 3 of 4/);
   } finally { await view.close(); }
 });

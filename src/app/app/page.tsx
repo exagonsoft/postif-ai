@@ -7,6 +7,7 @@ import { eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { getWorkspaceEntitlements, getPublishingUsage } from "@/lib/entitlements";
 import { OverviewInteractive } from "@/components/OverviewInteractive";
+import { GettingStartedChecklist } from "@/components/GettingStartedChecklist";
 export const dynamic = "force-dynamic";
 export default async function DashboardOverviewPage() {
   const { t, formatNumber } = await getServerI18n();
@@ -22,7 +23,7 @@ export default async function DashboardOverviewPage() {
     // The overview shows 4 upcoming + 4 recently published posts and 3 agent actions, plus counts:
     // fetch exactly those (newest first, matching the previous in-memory selection) and count in MongoDB.
     const postSummary = { id: 1, title: 1, status: 1, platforms: 1, scheduledAt: 1, publishedAt: 1, createdByAgent: 1, createdAt: 1 };
-    const [wsSocials, upcomingPosts, publishedPosts, scheduledCount, pendingApprovals, completedJobs, finishedJobs, wsMetrics, [agentCfg], wsAgentActions] = await Promise.all([
+    const [wsSocials, upcomingPosts, publishedPosts, scheduledCount, pendingApprovals, completedJobs, finishedJobs, wsMetrics, [agentCfg], wsAgentActions, totalPosts, deliveredOrQueued] = await Promise.all([
         db.find(socialAccounts, eq("workspaceId", wsId), {}),
         db.find(posts, { workspaceId: wsId, status: { $in: ["scheduled", "approved", "pending_approval"] } }, { sort: { createdAt: -1 }, limit: 4, projection: postSummary }),
         db.find(posts, { workspaceId: wsId, status: "published" }, { sort: { createdAt: -1 }, limit: 4, projection: postSummary }),
@@ -33,6 +34,8 @@ export default async function DashboardOverviewPage() {
         db.find(analyticsSnapshots, { workspaceId: wsId, isSampleData: false }, {}),
         db.find(agentConfigurations, eq("workspaceId", wsId), {}),
         db.find(agentActions, eq("workspaceId", wsId), { sort: { createdAt: -1 }, limit: 3 }),
+        db.count(posts, { workspaceId: wsId }),
+        db.count(posts, { workspaceId: wsId, status: { $in: ["scheduled", "published"] } }),
     ]);
     const wsPosts = [...upcomingPosts, ...publishedPosts];
     const connectedChannels = wsSocials.filter((s) => s.status === "connected" && ["customer_credentials", "managed_oauth"].includes(s.integrationMode)).length;
@@ -78,6 +81,8 @@ export default async function DashboardOverviewPage() {
           </p>
         </div>
       </div>
+
+      <GettingStartedChecklist workspaceId={wsId} connected={connectedChannels > 0} created={totalPosts > 0} scheduled={deliveredOrQueued > 0}/>
 
       {/* KPI Summary Strip */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

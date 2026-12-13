@@ -159,9 +159,9 @@ try {
   const email = `e2e-${Date.now()}@example.test`;
   assert.ok(await page.evaluate(`(() => {
     const inputs = [...document.querySelectorAll("form input")];
-    const values = ["E2E Customer", ${JSON.stringify(email)}, "E2E Workspace", "e2e-password-not-real-123"];
-    if (inputs.length < 4) return false;
-    inputs.slice(0, 4).forEach((input, index) => {
+    const values = ["E2E Customer", ${JSON.stringify(email)}, "e2e-password-not-real-123"];
+    if (inputs.length !== 3) return false;
+    inputs.forEach((input, index) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, values[index]);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -170,10 +170,19 @@ try {
   })()`), "Registration form not found");
   await waitFor(() => page.evaluate("location.pathname === '/onboarding'"), 20000, "Sign-up did not reach onboarding.");
 
-  const onboarding = await page.evaluate(`fetch("/api/onboarding", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "complete", workspaceName: "E2E Workspace", brandName: "E2E Brand", industry: "Software",
-      platforms: ["linkedin"], marketingGoals: ["awareness"] }) }).then(r => r.status)`);
-  assert.equal(onboarding, 200, "Onboarding did not complete");
+  // Drive the real wizard: brand step, AI step skipped (no key on Free), manual profile, finish.
+  await waitFor(() => page.evaluate(`!!document.querySelector("#onboarding-brand input")`), 15000, "Onboarding brand step did not render.");
+  await page.evaluate(`(() => { const input = document.querySelector("#onboarding-brand input");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "E2E Brand");
+    input.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  for (let index = 0; index < 2; index++) {
+    await waitFor(() => page.evaluate(`!!document.querySelector("[data-onboarding=next]:not([disabled])")`), 10000, "Onboarding next step unavailable.");
+    await page.evaluate(`document.querySelector("[data-onboarding=next]").click()`);
+  }
+  await waitFor(() => page.evaluate(`!!document.querySelector("[data-onboarding=finish]:not([disabled])")`), 10000, "Onboarding profile step did not render.");
+  await page.evaluate(`document.querySelector("[data-onboarding=finish]").click()`);
+  await waitFor(() => page.evaluate("location.pathname === \x27/app\x27"), 20000, "Onboarding did not finish on the dashboard.");
+  await waitFor(() => page.evaluate(`!!document.getElementById("getting-started-title")`), 10000, "Getting-started checklist missing after onboarding.");
 
   for (const route of APP_PAGES) {
     await page.go(origin + route);

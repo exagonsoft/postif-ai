@@ -1,11 +1,11 @@
 import { getServerI18n } from "@/i18n/server";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { auditLogs } from "@/db/schema";
+import { aiConfigurations, auditLogs } from "@/db/schema";
 import { getAuthContext } from "@/lib/auth";
 import OnboardingWizard from "./OnboardingWizard";
 import { getWorkspaceEntitlements } from "@/lib/entitlements";
-import { getFreePlan, getCatalogPlans } from "@/lib/billing-catalog";
+import { getFreePlan } from "@/lib/billing-catalog";
 import { privatePageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -29,16 +29,21 @@ export default async function OnboardingPage({ searchParams }: {
   }, { limit: 1 });
   if (!createWorkspace && completed) redirect("/app");
   const plan = createWorkspace ? await getFreePlan() : (await getWorkspaceEntitlements(ctx.workspace.id)).plan;
-  const catalogPlans = await getCatalogPlans();
+  const allowedAiModes: ("managed" | "byok")[] = plan.allowsConfigurableAiMode ? ["managed", "byok"] : [plan.defaultAiMode];
+  const initialAiBillingMode = allowedAiModes.length > 1 ? (!createWorkspace && ctx.workspace.aiBillingMode === "managed" ? "managed" : "byok") : plan.defaultAiMode;
+  // Brand discovery runs with the current workspace's AI configuration.
+  const [aiConfiguration] = await db.find(aiConfigurations, { workspaceId: ctx.workspace.id });
+  const hasOwnKey = !!aiConfiguration?.encryptedApiKey;
+  const managedAvailable = !!process.env.OPENAI_API_KEY && ctx.workspace.aiCreditsBalance > 0;
 
   return <OnboardingWizard
     workspaceId={ctx.workspace.id}
     createWorkspace={createWorkspace}
     initialWorkspaceName={createWorkspace ? "" : ctx.workspace.name}
     initialBrand={createWorkspace ? null : ctx.activeBrand}
-    catalogPlans={catalogPlans}
-    currentPlan={plan}
-    initialAiBillingMode={!createWorkspace && ctx.workspace.aiBillingMode === "managed" ? "managed" : "byok"}
-    allowedAiModes={plan.allowsConfigurableAiMode ? ["managed", "byok"] : [plan.defaultAiMode]}
+    initialAiBillingMode={initialAiBillingMode}
+    allowedAiModes={allowedAiModes}
+    hasOwnKey={hasOwnKey}
+    managedAvailable={managedAvailable}
   />;
 }

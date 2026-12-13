@@ -38,6 +38,7 @@ import {
   Cpu,
   KeyRound,
   CheckCheck,
+  CircleHelp,
 } from "lucide-react";
 
 interface NotificationDTO {
@@ -89,6 +90,7 @@ const NAV_ITEMS = [
   { href: "/app/workspaces", label: "workspaces", icon: Building2 },
   { href: "/app/billing", label: "billing", icon: CreditCard },
   { href: "/app/settings", label: "settings", icon: Settings },
+  { href: "/app/help", label: "help", icon: CircleHelp },
 ];
 
 export function AppShell({

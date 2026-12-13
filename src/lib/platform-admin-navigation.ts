@@ -16,6 +16,7 @@ export const PLATFORM_ADMIN_GROUPS = [
     { href: "/app/admin/operations", label: "Worker & Publishing" },
     { href: "/app/admin/audit", label: "Audit & Flag Registry" },
     { href: "/app/admin/admins", label: "ExagonSoft Administrators" },
+    { href: "/app/admin/help", label: "Help" },
   ] },
 ] as const;
 type NavItem = (typeof PLATFORM_ADMIN_GROUPS)[number]["items"][number];

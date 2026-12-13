@@ -71,6 +71,22 @@ test("UI translation references exist instead of exposing untranslated keys to u
   assert.deepEqual(missing, []);
 });
 
+test("every help guide topic and step has text in all four languages", async () => {
+  const { HELP_GUIDES } = await import("../src/lib/help-content.ts");
+  for (const [audience, topics] of Object.entries(HELP_GUIDES)) {
+    assert.equal(new Set(topics.map(topic => topic.id)).size, topics.length, `${audience} topic ids are unique`);
+    for (const topic of topics) {
+      const parts = ["title", "summary", ...Array.from({ length: topic.steps }, (_, i) => `step${i + 1}`), ...(topic.tip ? ["tip"] : [])];
+      for (const locale of LOCALES) for (const part of parts) {
+        const key = `help.${audience}.${topic.id}.${part}`;
+        assert.ok(translations[locale][key]?.trim(), `${locale} is missing ${key}`);
+      }
+      // A step the guide does not show would be dead text.
+      assert.equal(translations.en[`help.${audience}.${topic.id}.step${topic.steps + 1}`], undefined, `${topic.id} has an unused step`);
+    }
+  }
+});
+
 test("locale persistence rejects unsupported values and interpolation keeps supplied values literal", async () => {
   assert.equal(resolveLocale("pt-BR"), "pt-BR");
   assert.equal(resolveLocale("../es"), "en");

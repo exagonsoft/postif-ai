@@ -19,6 +19,7 @@ import {
   Sun,
   Users,
   Wallet,
+  CircleHelp,
   type LucideIcon,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
@@ -46,6 +47,7 @@ const NAV_ICONS = {
   "/app/admin/operations": Activity,
   "/app/admin/audit": ScrollText,
   "/app/admin/admins": ShieldCheck,
+  "/app/admin/help": CircleHelp,
 } satisfies Record<PlatformAdminHref, LucideIcon>;
 
 const labelKey = (href: string) =>

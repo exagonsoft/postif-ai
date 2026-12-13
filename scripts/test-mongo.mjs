@@ -145,6 +145,7 @@ try {
   await assert.rejects((await getMongoDatabase()).collection("posts").insertOne({title:123}),{code:121});
   console.log("MongoDB checks passed: repeatable initialization, defaults, unique indexes, atomic batches/updates, concurrent duplicate-ignore, reference validation, rollback, concurrent credit reservations, numeric IDs, cascade and set-null deletion.");
   await run("scripts/test-entitlements.mjs");
+  await run("scripts/test-login-throttle.mjs");
   await run("scripts/test-billing-replacement-mongo.mjs");
   await run("scripts/test-social-managed-mongo.mjs");
   if (!process.argv.includes("--managed-social")) {

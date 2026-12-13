@@ -9,6 +9,7 @@ import { completeAccountAction, requestAccountEmail } from "@/lib/account-email"
 import { WorkflowError } from "@/lib/post-policy";
 import { validateAccountRegistration } from "@/lib/account-registration";
 import { mailReadiness } from "@/lib/mailer";
+import { assertLoginAllowed, clearLoginFailures, clientIp, recordLoginFailure } from "@/lib/login-throttle";
 import { getRequestLocale } from "@/i18n/server";
 import { isLocale, LOCALE_COOKIE, type Locale } from "@/i18n/locale";
 
@@ -64,10 +65,14 @@ export async function POST(req: Request) {
             const email = String(body.email || "").trim().toLowerCase();
             const password = String(body.password || "");
             if (email.length > 254 || password.length > 1024) throw new WorkflowError("Invalid email or password.");
+            const ip = clientIp(req.headers);
+            await assertLoginAllowed(email, ip);
             const [user] = await db.find(users, eq("email", email), {});
             if (!user || !verifyPassword(password, user.passwordHash)) {
+                await recordLoginFailure(email, ip);
                 return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
             }
+            await clearLoginFailures(email);
             const token = generateSessionToken();
             const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
             await db.insert(sessions, {

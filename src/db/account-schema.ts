@@ -28,4 +28,17 @@ export const accountEmailLimits = defineCollection<AccountEmailLimit>("account_e
   validator: { bsonType: "object", required: ["key", "userId", "requestedAt"], properties: { key: { bsonType: "string" }, userId: { bsonType: ["int", "long", "double"] }, requestedAt: { bsonType: "date" } } },
 });
 
-export const accountCollections = [accountTokens, accountEmailLimits];
+/** Fixed-window sign-in failure counters, keyed by hashed email or client IP. Expired rows are removed by a TTL index. */
+interface LoginAttempt {
+  key: string;
+  failures: number;
+  expiresAt: Date;
+}
+
+export const loginAttempts = defineCollection<LoginAttempt>("login_attempts", {
+  defaults: () => ({}),
+  primaryKey: "key", autoId: false, unique: ["key"], indexes: [], references: [],
+  validator: { bsonType: "object", required: ["key", "failures", "expiresAt"], properties: { key: { bsonType: "string" }, failures: { bsonType: ["int", "long", "double"] }, expiresAt: { bsonType: "date" } } },
+});
+
+export const accountCollections = [accountTokens, accountEmailLimits, loginAttempts];

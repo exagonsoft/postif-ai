@@ -11,6 +11,10 @@ import { cookies } from "next/headers";
 import { getWorkspaceEntitlements } from "@/lib/entitlements";
 import { WorkflowError } from "@/lib/post-policy";
 import { z } from "zod";
+import { readWebsiteSnapshot } from "@/lib/website-snapshot";
+import { getRequestLocale } from "@/i18n/server";
+
+const DISCOVERY_LANGUAGES: Record<string, string> = { en: "English", es: "Spanish", de: "German", "pt-BR": "Brazilian Portuguese" };
 export async function POST(req: Request) {
     try {
         const ctx = await getAuthContext();
@@ -36,15 +40,27 @@ export async function POST(req: Request) {
             if (!brandName) {
                 return NextResponse.json({ error: "Brand name is required" }, { status: 400 });
             }
-            const result = await runBrandDiscovery({
-                workspaceId: ctx.workspace.id,
-                userId: ctx.user.id,
-                requestKey,
-                brandName,
-                websiteUrl,
-                notes,
-            });
-            return NextResponse.json({ ok: true, ...result });
+            // The site is read before reserving AI usage; an unreadable site only means a thinner profile.
+            const website = websiteUrl ? await readWebsiteSnapshot(websiteUrl) : null;
+            try {
+                const result = await runBrandDiscovery({
+                    workspaceId: ctx.workspace.id,
+                    userId: ctx.user.id,
+                    requestKey,
+                    brandName,
+                    websiteUrl,
+                    notes,
+                    language: DISCOVERY_LANGUAGES[await getRequestLocale()] ?? "English",
+                    website,
+                });
+                return NextResponse.json({ ok: true, ...result, website: { requested: !!websiteUrl, read: !!website, title: website?.title ?? null } });
+            } catch (error) {
+                // Missing or unusable AI access is an expected state during setup: the wizard falls back to a short manual form.
+                if (error instanceof Error && /OpenAI|AI credits|Managed OpenAI/.test(error.message)) {
+                    return NextResponse.json({ error: error.message, code: "AI_UNAVAILABLE" }, { status: 409 });
+                }
+                throw error;
+            }
         }
         if (action === "complete") {
             const workspaceName = String(body.workspaceName || ctx.workspace.name).trim();
@@ -139,7 +155,9 @@ export async function POST(req: Request) {
                 mode: plan.autopilotEnabled ? "assisted" : "manual",
                 allowedPlatforms: selectedPlatforms,
                 objectives: marketingGoals,
-                currentStrategy: `Execute multi-platform growth across ${selectedPlatforms.join(", ")} aligned with ${brandName}'s core pillars.`,
+                currentStrategy: selectedPlatforms.length
+                    ? `Execute multi-platform growth across ${selectedPlatforms.join(", ")} aligned with ${brandName}'s core pillars.`
+                    : `Grow ${brandName}'s social presence around its core content pillars.`,
                 updatedAt: new Date(),
             });
             await tx.insert(notifications, {

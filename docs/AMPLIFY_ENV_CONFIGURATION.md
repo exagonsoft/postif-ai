@@ -32,7 +32,8 @@ Classification: **S** required at startup; **F** required when the relevant feat
 | `POSTIF_S3_ACCESS_KEY_ID`, `POSTIF_S3_SECRET_ACCESS_KEY` | O, K | Explicit S3 credentials; set both together, or omit both to use the SDK credential provider. Prefer the compute role where available. |
 | `POSTIF_S3_SESSION_TOKEN` | O, K | Session token for temporary explicit S3 credentials; requires the access key pair. |
 | `OPENAI_API_KEY` | F, K | Platform-managed text/image generation. BYOK keys are encrypted per workspace in MongoDB, not supplied through this variable. |
-| `OPENAI_IMAGE_MODEL` | O | Image model selection; existing default is `gpt-image-1.5`. |
+| `OPENAI_IMAGE_MODEL` | O | Image model selection; default `gpt-image-2.6-flare` (`gpt-image-1.5` was retired by OpenAI on 2026-12-01 and is no longer accepted). |
+| `OPENAI_IMAGE_QUALITY` | O | `low`, `medium` (default) or `high`. Sets the cost per image; see the cost notes before raising it. |
 | `OPENAI_IMAGE_RESPONSE_MODEL` | O | Responses model for supported asynchronous image generation; existing default is `gpt-5.2`. |
 | `RUNWAY_API_KEY` | F, K | Managed video generation, also used in the GIF generation workflow. |
 | `FFMPEG_PATH` | O | Explicit runtime-compatible executable override. Otherwise uses the traced `ffmpeg-static` binary; production does not silently fall back to PATH. |

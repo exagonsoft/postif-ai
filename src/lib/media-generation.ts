@@ -10,7 +10,7 @@ import { deadlineSignal, hasTime, type WorkerOptions } from "./worker-budget";
 import { getCreditEpoch } from "./subscriptions";
 import { reserveCredits, restoreCredits } from "./ai-credit-wallet";
 import { verifyGifEncoder, videoToGif } from "./gif-generation";
-import { backgroundImageModelSupported, backgroundImageResult, pollBackgroundImage, submitBackgroundImage } from "./openai-background-images";
+import { backgroundImageModelSupported, backgroundImageResult, configuredImageModel, configuredImageQuality, pollBackgroundImage, submitBackgroundImage } from "./openai-background-images";
 import { withWorkerDeadline } from "./worker-network";
 import { mediaDiagnostic } from "./media-diagnostics";
 import { getMediaStorageConfig } from "./media-storage-config";
@@ -31,7 +31,7 @@ async function mediaPayer(tx: Transaction, workspaceId: number, kind: string) {
   const raw = kind === "image" ? billingMode === "byok" ? config?.encryptedApiKey : process.env.OPENAI_API_KEY : process.env.RUNWAY_API_KEY;
   const key = kind === "image" && billingMode === "byok" ? raw && decryptSecret(raw) : raw;
   if (!key || !raw) throw new WorkflowError(kind === "image" ? "Configure a valid OpenAI key before generating images." : "Managed video requires an administrator-configured Runway key.", 409);
-  const model = kind === "image" ? process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5" : "gen4.5";
+  const model = kind === "image" ? configuredImageModel() : "gen4.5";
   const responseModel = kind === "image" && backgroundImageModelSupported(model) ? process.env.OPENAI_IMAGE_RESPONSE_MODEL || "gpt-5.2" : null;
   const transport = kind === "image" ? responseModel ? "openai_responses" as const : "openai_images" as const : "runway" as const;
   return { key, billingMode, model, responseModel, transport, credentialVersion: credentialVersion(billingMode, raw, model) };
@@ -40,7 +40,7 @@ function runwayHeaders(key: string) {
   return { Authorization: `Bearer ${key}`, "X-Runway-Version": "2024-11-06", "Content-Type": "application/json" };
 }
 export function mediaGenerationReadiness() {
-  const model = process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5";
+  const model = configuredImageModel();
   const asynchronous = backgroundImageModelSupported(model);
   return {
     image: { configured: !!process.env.OPENAI_API_KEY, byokSupported: true, asynchronous,
@@ -216,7 +216,7 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
         } else if (asset.assetType === "image") {
           const response = await fetch("https://api.openai.com/v1/images/generations", {
             method: "POST", headers: { Authorization: `Bearer ${payer.key}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ model: reservation.model, prompt: asset.prompt, n: 1, size: asset.aspectRatio === "1:1" ? "1024x1024" : asset.aspectRatio === "9:16" ? "1024x1536" : "1536x1024", output_format: "png" }),
+            body: JSON.stringify({ model: reservation.model, prompt: asset.prompt, n: 1, size: asset.aspectRatio === "1:1" ? "1024x1024" : asset.aspectRatio === "9:16" ? "1024x1536" : "1536x1024", quality: configuredImageQuality(), output_format: "png" }),
             signal: deadlineSignal(deadline - 3000, 12000),
           });
           if (!response.ok) throw new Error(`Image provider returned HTTP ${response.status}.`);

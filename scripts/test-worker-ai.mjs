@@ -9,6 +9,7 @@ const { encryptSecret } = await import("../src/lib/crypto.ts");
 const { AIRequestError, AI_REQUESTS_PER_MINUTE, generateMultiPlatformPosts, reconcileAIRequests } = await import("../src/lib/ai-engine.ts");
 const { queueMedia, refreshPendingMedia, cancelQueuedMedia } = await import("../src/lib/media-generation.ts");
 const { runRecurringPlanning } = await import("../src/lib/recurring-planner.ts");
+const { configuredImageModel, configuredImageQuality } = await import("../src/lib/openai-background-images.ts");
 const { platformFailures, runWorkerSweep } = await import("../src/lib/worker-orchestrator.ts");
 const { isWorkerAuthorized } = await import("../src/lib/worker-auth.ts");
 const { workerBudgetMs } = await import("../src/lib/worker-budget.ts");
@@ -122,6 +123,18 @@ function fakeDatabase() {
   return { repo, rows };
 }
 const input = { workspaceId: 1, userId: 7, brandName: "Test Brand", topic: "Useful topic", prompt: "Write clearly", objective: "Educate", audience: "Readers", platforms: ["linkedin"], tone: "Professional", language: "English", contentType: "Educational Post", length: "medium", keywords: [], cta: "", requestKey: "deliberate-action-1" };
+
+test("a retired image model in the environment falls back to the current default", () => {
+  const saved = { model: process.env.OPENAI_IMAGE_MODEL, quality: process.env.OPENAI_IMAGE_QUALITY };
+  try {
+    for (const retired of ["gpt-image-1.5", "gpt-image-1", "dall-e-3", " gpt-image-1.5 "]) { process.env.OPENAI_IMAGE_MODEL = retired; assert.equal(configuredImageModel(), "gpt-image-2.6-flare"); }
+    process.env.OPENAI_IMAGE_MODEL = "gpt-image-2.6-sunburst"; assert.equal(configuredImageModel(), "gpt-image-2.6-sunburst");
+    process.env.OPENAI_IMAGE_QUALITY = "ultra"; assert.equal(configuredImageQuality(), "medium");
+    process.env.OPENAI_IMAGE_QUALITY = "low"; assert.equal(configuredImageQuality(), "low");
+  } finally {
+    for (const [key, value] of [["OPENAI_IMAGE_MODEL", saved.model], ["OPENAI_IMAGE_QUALITY", saved.quality]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  }
+});
 
 test("permanent credits survive an epoch change and revoked allocations are not restored", async () => {
   const { repo, rows } = fakeDatabase();
@@ -551,7 +564,8 @@ test("background images persist a response ID, poll without repeating generation
   assert.equal(calls[0].url, "https://api.openai.com/v1/responses");
   assert.equal(calls[0].body.background, true);
   assert.equal(calls[0].body.store, true);
-  assert.equal(calls[0].body.tools[0].model, "gpt-image-1.5");
+  assert.equal(calls[0].body.tools[0].model, "gpt-image-2.6-flare");
+  assert.equal(calls[0].body.tools[0].quality, "medium", "an explicit quality keeps the cost per image predictable");
   assert.equal(calls[0].body.model, "gpt-5.2");
   assert.equal(calls[0].body.max_tool_calls, 1);
   assert.ok(calls.slice(1).every(call => call.url.endsWith("/responses/resp_test_image") && !call.body));

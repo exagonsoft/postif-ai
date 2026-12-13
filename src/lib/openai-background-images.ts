@@ -1,8 +1,21 @@
 import { createHash } from "node:crypto";
 import { deadlineSignal } from "./worker-budget";
 
+// OpenAI retired gpt-image-1.5 on 2026-12-01; 2.6 Flare is the faster of the two current models at the same price.
+export const DEFAULT_IMAGE_MODEL = "gpt-image-2.6-flare";
+// Models OpenAI has shut down; a stale environment value falls back to the default instead of failing every image.
+const RETIRED_IMAGE_MODELS = /^(dall-e-[23]|gpt-image-1|gpt-image-1\.5)(-\d{4}-\d{2}-\d{2})?$/;
+export function configuredImageModel() {
+  const model = process.env.OPENAI_IMAGE_MODEL?.trim();
+  return model && !RETIRED_IMAGE_MODELS.test(model) ? model : DEFAULT_IMAGE_MODEL;
+}
+// Without an explicit quality OpenAI may choose "high", which makes the cost per image unpredictable.
+export function configuredImageQuality() {
+  const quality = process.env.OPENAI_IMAGE_QUALITY || "medium";
+  return ["low", "medium", "high"].includes(quality) ? quality : "medium";
+}
 export function backgroundImageModelSupported(model: string) {
-  return /^(gpt-image-1\.5|gpt-image-1-mini|gpt-image-2|gpt-image-2\.5-(sunburst|flare))(-\d{4}-\d{2}-\d{2})?$/.test(model);
+  return /^(gpt-image-1-mini|gpt-image-2|gpt-image-2\.[56]-(sunburst|flare))(-\d{4}-\d{2}-\d{2})?$/.test(model);
 }
 export interface BackgroundImageResponse {
   id: string;
@@ -22,7 +35,7 @@ export async function submitBackgroundImage(params: {
       input: `Generate exactly one image for this supplied creative brief:\n${params.prompt}`,
       tools: [{ type: "image_generation", model: params.model,
         size: params.aspectRatio === "1:1" ? "1024x1024" : params.aspectRatio === "9:16" ? "1024x1536" : "1536x1024",
-        output_format: "png", action: "generate" }],
+        quality: configuredImageQuality(), output_format: "png", action: "generate" }],
       tool_choice: { type: "image_generation" },
       max_tool_calls: 1,
       safety_identifier: createHash("sha256").update(`postif-workspace:${params.workspaceId}`).digest("hex"),

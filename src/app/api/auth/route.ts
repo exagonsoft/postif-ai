@@ -9,7 +9,7 @@ import { completeAccountAction, requestAccountEmail } from "@/lib/account-email"
 import { WorkflowError } from "@/lib/post-policy";
 import { validateAccountRegistration } from "@/lib/account-registration";
 import { mailReadiness } from "@/lib/mailer";
-import { assertLoginAllowed, clearLoginFailures, clientIp, recordLoginFailure } from "@/lib/login-throttle";
+import { assertLoginAllowed, clearLoginFailures, clientIp, consumeRegistrationAttempt, recordLoginFailure } from "@/lib/login-throttle";
 import { getRequestLocale } from "@/i18n/server";
 import { isLocale, LOCALE_COOKIE, type Locale } from "@/i18n/locale";
 
@@ -99,6 +99,7 @@ export async function POST(req: Request) {
             if (workspaceName.length > 300) {
                 return NextResponse.json({ error: "Please provide a name, valid email, and a password of at least 12 characters." }, { status: 400 });
             }
+            await consumeRegistrationAttempt(clientIp(req.headers));
             const existing = await db.find(users, eq("email", email), {});
             if (existing.length > 0) {
                 return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });

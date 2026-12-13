@@ -106,6 +106,9 @@ export async function reconcileAIRequests({ deadline, limit = 10 }: WorkerOption
   return processed;
 }
 
+/** AI generations one workspace may start per minute, across all users and features. */
+export const AI_REQUESTS_PER_MINUTE = 30;
+
 async function execute<T>(workspaceId: number, userId: number | undefined, operation: string, prompt: string, input: object & { requestKey?: string; deadline?: number }, validator: z.ZodType<T>, outputSchema?: object) {
   const key = `${workspaceId}:${input.requestKey || randomUUID()}`;
   if (key.length > 240) throw new Error("AI request key is too long.");
@@ -125,6 +128,10 @@ async function execute<T>(workspaceId: number, userId: number | undefined, opera
       }, { limit: 5, projection: { id: 1 } });
       if (recentTests.length >= 5) throw new WorkflowError("Sandbox tests are limited to five AI requests per workspace each minute.", 429);
     }
+    // Caps runaway scripts or abuse per workspace. Counted inside the reservation transaction, which holds the
+    // workspace lock, so concurrent requests cannot all slip under the limit.
+    const recent = await tx.find(aiRequests, { workspaceId, createdAt: { $gte: new Date(Date.now() - 60000) } }, { limit: AI_REQUESTS_PER_MINUTE, projection: { id: 1 } });
+    if (recent.length >= AI_REQUESTS_PER_MINUTE) throw new WorkflowError("Too many AI requests for this workspace. Please wait a minute and try again.", 429);
     validCreditBalance(workspace.aiCreditsBalance);
     const { plan } = await getWorkspaceEntitlements(workspaceId, tx);
     if (operation === "agent_strategy" && !plan.autopilotEnabled) throw new WorkflowError("Planning requires a current Pro or Agency subscription.", 403);

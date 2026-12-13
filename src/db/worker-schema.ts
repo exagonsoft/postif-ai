@@ -33,7 +33,7 @@ export const aiRequests = model<AIRequest>("ai_requests", ["key"], () => ({
   token: text, encryptedResult: nullableText, tokens: integer, usageRecordId: integer,
   refundedAt: { bsonType: ["date", "null"] }, refundedCredits: integer, createdAt: date, updatedAt: date, error: nullableText,
 });
-aiRequests.indexes.push({ status: 1, updatedAt: 1 });
+aiRequests.indexes.push({ status: 1, updatedAt: 1 }, { workspaceId: 1, createdAt: -1 });
 
 export interface MediaReservation {
   id: number; assetId: number; workspaceId: number;

@@ -6,7 +6,7 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 const { db } = await import("../src/db/index.ts");
 const { encryptSecret } = await import("../src/lib/crypto.ts");
-const { AIRequestError, generateMultiPlatformPosts, reconcileAIRequests } = await import("../src/lib/ai-engine.ts");
+const { AIRequestError, AI_REQUESTS_PER_MINUTE, generateMultiPlatformPosts, reconcileAIRequests } = await import("../src/lib/ai-engine.ts");
 const { queueMedia, refreshPendingMedia, cancelQueuedMedia } = await import("../src/lib/media-generation.ts");
 const { runRecurringPlanning } = await import("../src/lib/recurring-planner.ts");
 const { runWorkerSweep } = await import("../src/lib/worker-orchestrator.ts");
@@ -220,6 +220,20 @@ test("stable text request keys settle once, replay saved results, and reject cha
   assert.equal(rows("workspaces")[0].aiCreditsBalance, 1000 - first.meta.creditsCharged);
   await assert.rejects(generateMultiPlatformPosts({ ...input, topic: "Different" }), /different content/);
   assert.equal(calls, 1);
+});
+
+test("one workspace cannot start more than the per-minute AI allowance", async () => {
+  const { rows } = fakeDatabase();
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return completion(generated); };
+  const recent = new Date(Date.now() - 5000);
+  for (let i = 0; i < AI_REQUESTS_PER_MINUTE; i++) rows("ai_requests").push({ id: 5000 + i, key: `1:burst-${i}`, workspaceId: input.workspaceId, operation: "multi_platform_generation", status: "succeeded", createdAt: recent });
+  await assert.rejects(generateMultiPlatformPosts({ ...input, requestKey: "over-limit" }), error => error.status === 429 && /Too many AI requests/.test(error.message));
+  assert.equal(calls, 0, "No provider call and no credit reservation when the limit is reached");
+  assert.equal(rows("workspaces")[0].aiCreditsBalance, 1000);
+  for (const row of rows("ai_requests")) row.createdAt = new Date(Date.now() - 61000);
+  await generateMultiPlatformPosts({ ...input, requestKey: "after-a-minute" });
+  assert.equal(calls, 1, "Requests older than a minute no longer count");
 });
 
 test("media preflight rejects missing S3 credentials before generation", async () => {

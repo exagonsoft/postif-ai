@@ -9,6 +9,7 @@ import { and, or, isNull, eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { AppShell } from "@/components/AppShell";
 import { PlatformAdminShell } from "@/components/PlatformAdminShell";
+import { getPlatformAttention } from "@/lib/platform-admin";
 import { privatePageMetadata } from "@/lib/seo";
 import { localizeNotification } from "@/lib/notification-text";
 export async function generateMetadata() {
@@ -26,7 +27,7 @@ export default async function ApplicationLayout({ children, }: {
         redirect("/login");
     }
     if (ctx.user.systemRole === "operator") {
-        return <PlatformAdminShell user={{ name: ctx.user.name, email: ctx.user.email }}>{children}</PlatformAdminShell>;
+        return <PlatformAdminShell user={{ name: ctx.user.name, email: ctx.user.email }} attention={await getPlatformAttention()}>{children}</PlatformAdminShell>;
     }
     if (!ctx.workspace) redirect("/login");
     // Runs on every app page: independent, bounded queries in parallel; counts stay in the database.

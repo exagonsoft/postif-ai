@@ -2,6 +2,9 @@ import { db } from "@/db";
 import { users, workspaces, workspaceMembers, brands, socialAccounts, publishingJobs, aiUsageRecords, sessions, auditLogs, featureFlags } from "@/db/schema";
 import { billingSubscriptions, billingPayments } from "@/db/billing-schema";
 import { workerStates } from "@/db/worker-schema";
+import { creditPackOrders, manualPaymentRequests } from "@/db/payment-schema";
+import { aiSpendGuard } from "@/db/ai-cost-schema";
+import type { PlatformAttention } from "./platform-admin-navigation";
 import { getPayPalEnvironment } from "./paypal";
 import { currentLedgers } from "./payments/ledger";
 import { WorkflowError } from "./post-policy";
@@ -51,6 +54,21 @@ export async function getWorkerSummary(actor: PlatformActor) {
   });
   return rows.map(row => ({ id: row.id, phase: row.phase, status: row.status, startedAt: date(row.startedAt),
     heartbeatAt: date(row.heartbeatAt), completedAt: date(row.completedAt), errorRecorded: !!row.error }));
+}
+/**
+ * Counts for the navigation badges. Shown on every admin page, so it must never break the console: any failure
+ * simply hides the badges.
+ */
+export async function getPlatformAttention(): Promise<PlatformAttention> {
+  try {
+    const [plans, packs, failedJobs, guard] = await Promise.all([
+      db.count(manualPaymentRequests, { status: "pending" }), db.count(creditPackOrders, { provider: "manual", status: "pending" }),
+      db.count(publishingJobs, { status: "failed" }), db.find(aiSpendGuard, { key: "global" }, { projection: { state: 1 } }),
+    ]);
+    return { payments: plans + packs, failedJobs, aiPaused: guard[0]?.state === "paused" };
+  } catch {
+    return { payments: 0, failedJobs: 0, aiPaused: false };
+  }
 }
 export async function getPlatformOverview(actor: PlatformActor) {
   requirePlatformAdmin(actor);

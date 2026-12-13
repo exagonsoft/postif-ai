@@ -5,12 +5,15 @@ import { getAdminCatalog, getCatalogPlans } from "@/lib/billing-catalog";
 import { getPaymentGatewayAdmin } from "@/lib/payments/settings";
 import { getManualPaymentsOverview } from "@/lib/payments/manual";
 import { getCreditPacksOverview } from "@/lib/credit-packs";
+import { getAiCostReport } from "@/lib/ai-costs";
 import { PaymentGatewayAdmin } from "@/components/PaymentGatewayAdmin";
 import { PlatformAdminDirectory } from "@/components/PlatformAdminDirectory";
 import { PlatformWorkerSummary } from "@/components/PlatformWorkerSummary";
 import { PlatformAdministratorsClient } from "@/components/PlatformAdministratorsClient";
 import { BillingCatalogAdmin } from "@/components/BillingCatalogAdmin";
 import { AdminConsoleClient } from "@/components/AdminConsoleClient";
+import { AiCostsAdmin } from "@/components/AiCostsAdmin";
+import { AdminPageHeader } from "@/components/AdminPageHeader";
 import { WorkflowError } from "@/lib/post-policy";
 import { getServerI18n } from "@/i18n/server";
 
@@ -19,11 +22,16 @@ const sections: Record<DirectoryKind, string> = {
   customers: "admin.sections.customers", workspaces: "admin.sections.workspaces", subscriptions: "admin.sections.subscriptions",
   operations: "admin.sections.operations", audit: "admin.sections.audit", admins: "admin.sections.admins",
 };
+/** Pages that are not directories. */
+const pages = { catalog: "admin.sections.catalog", payments: "admin.sections.payments", "ai-costs": "admin.sections.aiCosts" } as const;
 function isDirectory(section: string): section is DirectoryKind { return Object.hasOwn(sections, section); }
+function titleKey(section: string) {
+  return Object.hasOwn(pages, section) ? pages[section as keyof typeof pages] : isDirectory(section) ? sections[section] : "admin.overview.title";
+}
 export async function generateMetadata({ params }: { params: Promise<{ section: string }> }) {
   const { t } = await getServerI18n();
   const { section } = await params;
-  return { title: t(section === "catalog" ? "admin.sections.catalog" : section === "payments" ? "admin.sections.payments" : isDirectory(section) ? sections[section] : "admin.overview.title") };
+  return { title: t(titleKey(section)) };
 }
 export default async function AdminSectionPage({ params, searchParams }: {
   params: Promise<{ section: string }>; searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -32,12 +40,14 @@ export default async function AdminSectionPage({ params, searchParams }: {
   const actor = await getAuthContext();
   if (actor?.user.systemRole !== "operator") redirect("/app");
   const { section } = await params;
-  if (section === "catalog") return <div className="space-y-6"><h1 className="text-3xl font-extrabold">{t("admin.sections.catalog")}</h1><BillingCatalogAdmin initialCatalog={await getAdminCatalog(actor)} /></div>;
+  const header = <AdminPageHeader title={t(titleKey(section))} description={t(`admin.descriptions.${section}`)} />;
+  if (section === "catalog") return <div className="space-y-6">{header}<BillingCatalogAdmin initialCatalog={await getAdminCatalog(actor)} /></div>;
+  if (section === "ai-costs") return <div className="space-y-6">{header}<AiCostsAdmin initial={await getAiCostReport(actor)} /></div>;
   if (section === "payments") {
     const [gateway, manual, packs, plans] = await Promise.all([getPaymentGatewayAdmin(actor), getManualPaymentsOverview(actor), getCreditPacksOverview(actor), getCatalogPlans()]);
     // Manual payments sell the locally published catalog; with another gateway active this list is only a fallback.
     const local = gateway.provider === "manual" ? plans.filter(plan => plan.slug !== "free" && plan.purchasable) : [];
-    return <div className="space-y-6"><h1 className="text-3xl font-extrabold">{t("admin.sections.payments")}</h1>
+    return <div className="space-y-6">{header}
       <PaymentGatewayAdmin initial={{ gateway, manual, packs }} plans={local.map(plan => ({ slug: plan.slug, name: plan.name }))} /></div>;
   }
   if (!isDirectory(section)) notFound();
@@ -48,11 +58,10 @@ export default async function AdminSectionPage({ params, searchParams }: {
   if ("message" in result) return <div role="alert" className="surface-card rounded-2xl p-6">{t("admin.directory.invalidQuery")}</div>;
   const data = result.data;
   return <div className="space-y-6">
-    <h1 className="text-3xl font-extrabold">{t(sections[section])}</h1>
+    {header}
     {section === "admins" && <PlatformAdministratorsClient />}
     {section === "operations" && <PlatformWorkerSummary workers={await getWorkerSummary(actor)} />}
     {section === "audit" && <AdminConsoleClient flags={await getFlagRegistry(actor)} />}
-    {section === "subscriptions" && <p className="text-sm text-[var(--text-muted)]">{t("admin.sections.subscriptionHelp")}</p>}
     <PlatformAdminDirectory data={data} path={`/app/admin/${section}`} statuses={section === "subscriptions" ? ["ACTIVE", "CANCELLED", "SUSPENDED", "EXPIRED", "APPROVED", "APPROVAL_PENDING", "inactive"] :
       section === "operations" ? ["queued", "processing", "completed", "failed", "retrying", "uncertain", "cancelled"] : []} />
   </div>;

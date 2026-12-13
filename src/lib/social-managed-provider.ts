@@ -38,7 +38,7 @@ export function managedScopes(platform: SocialPlatform, analytics: boolean, orga
     case "x": return ["tweet.read", "tweet.write", "users.read", "media.write", "offline.access"];
     case "youtube": return ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"];
     case "pinterest": return ["boards:read", "pins:write", "user_accounts:read", ...(analytics ? ["pins:read"] : [])];
-    case "tiktok": return ["user.info.basic", "video.publish", "video.upload", ...(analytics ? ["user.info.stats"] : [])];
+    case "tiktok": return ["user.info.basic", "video.publish", "video.upload", ...(analytics ? ["user.info.stats", "video.list"] : [])];
     case "linkedin": return ["openid", "profile", ...(organizations ? ["w_organization_social", "r_organization_admin"] : ["w_member_social"]),
       ...(analytics ? organizations ? ["r_organization_social"] : ["r_member_postAnalytics"] : [])];
   }

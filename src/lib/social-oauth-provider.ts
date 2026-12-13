@@ -57,6 +57,7 @@ export function oauthAuthorizationUrl(platform: string, clientId: string, state:
     if (platform === "linkedin" && !settings.accountId?.startsWith("urn:li:organization:")) scope += " r_member_postAnalytics";
     if (platform === "instagram") scope += ",instagram_business_manage_insights";
     if (platform === "threads") scope += ",threads_manage_insights";
+    if (platform === "tiktok") scope += ",video.list";
   }
   if (managedScopes) scope = managedScopes.join(["x", "youtube", "linkedin"].includes(platform) ? " " : ",");
   url.search = new URLSearchParams({ response_type: "code", [platform === "tiktok" ? "client_key" : "client_id"]: clientId, redirect_uri: oauthCallbackUrl(platform), ...(unified ? { config_id: settings.instagramConfigId!, override_default_response_type: "true" } : platform === "facebook" && settings.oauthMode === "managed" && facebookConfigId ? { config_id: facebookConfigId } : { scope }), state }).toString();

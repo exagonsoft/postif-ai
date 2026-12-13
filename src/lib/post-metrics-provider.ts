@@ -111,7 +111,8 @@ export async function readPostMetrics(platform: SocialPlatform, credentials: Cus
   }
 
   if (platform === "tiktok") {
-    if (!credentials.grantedScopes?.includes("video.list")) throw new SocialProviderError("TikTok post metrics need the video.list permission, which this connection does not have.", 422);
+    // Only managed connections record their grants; for others the API answers for itself.
+    if (credentials.grantedScopes && !credentials.grantedScopes.includes("video.list")) throw new SocialProviderError("TikTok post metrics need the video.list permission, which this connection does not have.", 422);
     const result = z.object({ data: z.object({ videos: z.array(z.object({ id: z.string(), view_count: count.optional(), like_count: count.optional(), comment_count: count.optional(), share_count: count.optional() })) }),
       error: z.object({ code: z.string() }) })
       .parse(await providerJson("https://open.tiktokapis.com/v2/video/query/?fields=id,view_count,like_count,comment_count,share_count",

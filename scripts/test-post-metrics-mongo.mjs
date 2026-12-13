@@ -6,7 +6,7 @@ const { db, closeDatabase } = await import("../src/db/index.ts");
 const { users, workspaces, brands, socialAccounts, socialCredentials, posts, publishingJobs } = await import("../src/db/schema.ts");
 const { postMetrics } = await import("../src/db/post-metrics-schema.ts");
 const { trackPostMetrics, nextCheckpoint, CHECKPOINT_HOURS } = await import("../src/lib/post-metrics.ts");
-const { engagementOf, engagementRateOf } = await import("../src/lib/post-metrics-provider.ts");
+const { engagementOf, engagementRateOf, readPostMetrics } = await import("../src/lib/post-metrics-provider.ts");
 const { encryptSecret } = await import("../src/lib/crypto.ts");
 
 if (process.env.MONGO_TEST_DATABASE !== "true") throw new Error("Run through the isolated MongoDB test runner.");
@@ -14,6 +14,7 @@ if (process.env.MONGO_TEST_DATABASE !== "true") throw new Error("Run through the
 // Offline networks. Each handler answers like the real API for the IDs the test publishes.
 const calls = [];
 let xMode = "ok";
+let tiktokAllowed = false;
 globalThis.fetch = async (url, options = {}) => {
   const parsed = new URL(url);
   calls.push(`${parsed.hostname}${parsed.pathname}`);
@@ -32,7 +33,11 @@ globalThis.fetch = async (url, options = {}) => {
     if (parsed.pathname.endsWith("/insights")) return new Response(JSON.stringify({ error: { message: "deprecated" } }), { status: 400 });
     return Response.json({ id: "PAGE_POST", reactions: { summary: { total_count: 12 } }, comments: { summary: { total_count: 2 } } });
   }
-  if (parsed.hostname === "open.tiktokapis.com") throw new Error("TikTok must not be called without video.list");
+  if (parsed.hostname === "open.tiktokapis.com") {
+    if (!tiktokAllowed) throw new Error("TikTok must not be called without video.list");
+    assert.deepEqual(JSON.parse(options.body).filters.video_ids, ["7200"]);
+    return Response.json({ data: { videos: [{ id: "7200", view_count: 800, like_count: 50, comment_count: 6 }] }, error: { code: "ok" } });
+  }
   throw new Error(`Unexpected request ${url}`);
 };
 
@@ -153,6 +158,12 @@ try {
   assert.equal(current.nextCheckAt, null);
   assert.equal(current.history.length, 2);
   assert.ok(!calls.some(call => call.startsWith("open.tiktokapis.com")));
+
+  // TikTok is read once video.list is granted, and also when the connection did not record its grants (own app).
+  tiktokAllowed = true;
+  const read = { views: 800, likes: 50, comments: 6 };
+  assert.deepEqual(await readPostMetrics("tiktok", { accessToken: "t", grantedScopes: ["user.info.basic", "video.publish", "video.list"] }, "7200", new Date(), Date.now() + 5000), read);
+  assert.deepEqual(await readPostMetrics("tiktok", { accessToken: "t" }, "7200", new Date(), Date.now() + 5000), read);
   console.log("Post metrics checks passed: checkpoint schedule, enrollment, network readers, honest gaps, retries, deletions and disconnections.");
 } finally {
   await closeDatabase();

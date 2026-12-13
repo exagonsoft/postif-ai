@@ -1,3 +1,4 @@
+import { parseBrandIntelligence } from "@/lib/brand-intelligence";
 import { getServerI18n } from "@/i18n/server";
 import React from "react";
 import { redirect } from "next/navigation";
@@ -37,6 +38,7 @@ export default async function AIContentStudioPage() {
           tone: b.tone,
           targetAudience: b.targetAudience,
           suggestedHashtags: b.suggestedHashtags,
+          offerings: b.intelligence ? parseBrandIntelligence(b.intelligence).offerings.map(item => ({ id: item.id, name: item.name })) : [],
         }))}
         defaultBrandId={ctx.activeBrand?.id || ctx.brands[0]?.id || 1}
       />

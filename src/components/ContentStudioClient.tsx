@@ -45,6 +45,8 @@ interface BrandOption {
   tone: string;
   targetAudience: string;
   suggestedHashtags: string[];
+  /** Offerings from the brand profile, so a post can be about one of them without explaining it again. */
+  offerings?: { id: string; name: string }[];
 }
 
 export function ContentStudioClient({
@@ -89,6 +91,8 @@ export function ContentStudioClient({
   const initialBrand = brands.find((b) => b.id === defaultBrandId) || brands[0];
 
   const [brandId, setBrandId] = useState<number>(initialBrand?.id || 0);
+  const [offeringId, setOfferingId] = useState("");
+  const brandOfferings = brands.find(b => b.id === brandId)?.offerings ?? [];
   const [mediaIds, setMediaIds] = useState<number[]>([]);
   const [mediaAssets, setMediaAssets] = useState<PostMedia[]>([]);
   const [tiktokSelection, setTikTokSelection] = useState<{ revision: string; options: TikTokPostInput }>();
@@ -238,6 +242,8 @@ export function ContentStudioClient({
         body: JSON.stringify({
           mode: "generate",
           brandName: brandObj?.name || "Brand",
+          brandId: brandObj?.id,
+          ...(offeringId ? { offeringId } : {}),
           topic,
           prompt,
           objective,
@@ -432,7 +438,7 @@ export function ContentStudioClient({
             </label>
             <select
               value={brandId}
-              onChange={(e) => setBrandId(Number(e.target.value))}
+              onChange={(e) => { setBrandId(Number(e.target.value)); setOfferingId(""); }}
               className="elevated-card mt-1.5 w-full rounded-xl px-3 py-2 text-xs font-semibold"
             >
               {brands.map((b) => (
@@ -441,6 +447,13 @@ export function ContentStudioClient({
                 </option>
               ))}
             </select>
+            {brandOfferings.length > 0 && <>
+              <label htmlFor="studio-offering" className="mt-3 block text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">{t("brandIntel.studio.offering")}</label>
+              <select id="studio-offering" value={offeringId} onChange={(e) => setOfferingId(e.target.value)} className="elevated-card mt-1.5 w-full rounded-xl px-3 py-2 text-xs font-semibold">
+                <option value="">{t("brandIntel.studio.wholeBrand")}</option>
+                {brandOfferings.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </>}
           </div>
 
           <div>

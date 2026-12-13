@@ -39,6 +39,7 @@ import {
   KeyRound,
   CheckCheck,
   CircleHelp,
+  Fingerprint,
 } from "lucide-react";
 
 interface NotificationDTO {
@@ -87,6 +88,7 @@ const NAV_ITEMS = [
   { href: "/app/conversations", label: "conversations", icon: MessageSquareText },
   { href: "/app/media", label: "media", icon: ImageIcon },
   { href: "/app/analytics", label: "analytics", icon: BarChart3 },
+  { href: "/app/brand", label: "brand", icon: Fingerprint },
   { href: "/app/workspaces", label: "workspaces", icon: Building2 },
   { href: "/app/billing", label: "billing", icon: CreditCard },
   { href: "/app/settings", label: "settings", icon: Settings },

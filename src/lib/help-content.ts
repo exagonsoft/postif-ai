@@ -8,6 +8,7 @@ export const HELP_GUIDES = {
   user: [
     { id: "start", steps: 4, href: "/app" },
     { id: "channels", steps: 4, tip: true, href: "/app/social" },
+    { id: "brand", steps: 4, tip: true, href: "/app/brand" },
     { id: "create", steps: 4, tip: true, href: "/app/studio" },
     { id: "schedule", steps: 4, href: "/app/calendar" },
     { id: "campaigns", steps: 3, href: "/app/campaigns" },

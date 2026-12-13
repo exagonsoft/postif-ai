@@ -10,6 +10,11 @@ import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { act, cloneElement, createElement, isValidElement } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
+// Route handlers run here outside a Next.js request, where after() throws. Keep account emails off so the
+// result never depends on mail settings present in the build environment (Amplify injects SMTP_URL).
+delete process.env.SMTP_URL;
+delete process.env.MAIL_FROM;
+
 import { PassThrough, Writable } from "node:stream";
 import { createOperatorPrompts } from "./operator-prompts.mjs";
 

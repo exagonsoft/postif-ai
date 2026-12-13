@@ -226,6 +226,7 @@ try {
   assert.equal(overLimit.duplicate, false);
   const failed = await processConversationEvents({ deadline: Date.now() + 10000, limit: 10 });
   assert.equal(failed.failed, 1, "Contact quota exhaustion must terminate, not retry forever.");
+  assert.equal(failed.actionNeeded, 1, "A workspace quota is the customer's to resolve, not a platform failure.");
   assert.equal((await db.find(conversationEvents, { dedupeKey: overLimit.event.dedupeKey }))[0].status, "failed");
   assert.equal(await db.count(conversationMessages, { workspaceId: eventWorkspace.id }), 1);
 

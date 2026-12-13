@@ -11,7 +11,17 @@ import type { SocialPlatform } from "./social-adapters";
 import { readExtendedSocialAnalytics } from "./social-analytics-provider";
 
 type Options = { deadline?: number; limit?: number; workspaceId?: number; accountId?: number };
-type Result = { processed: number; failed: number; skipped: number };
+/** failed counts every account not processed; actionNeeded is the subset only the customer can fix. */
+type Result = { processed: number; failed: number; skipped: number; actionNeeded: number };
+
+/**
+ * A provider 4xx (expired or revoked token, withdrawn permission, account outside the plan) is the customer's
+ * to fix and is shown on their account. 408/429, 5xx, network and unexpected errors are platform or provider
+ * failures that operators must hear about.
+ */
+export function needsCustomerAction(error: unknown) {
+  return error instanceof SocialProviderError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
 export async function assertSocialConnectCapacity(workspaceId: number, accountId: number | undefined, connection = db) {
   const [workspace] = await connection.find(workspaces, { id: workspaceId }, { lock: true });
   if (!workspace) throw new SocialProviderError("Workspace not found.", 404);
@@ -84,7 +94,7 @@ async function eligible(account: SocialAccountsDocument) {
 async function run(kind: "renew" | "analytics", options: Options): Promise<Result> {
   const deadline = Math.min(options.deadline ?? Date.now() + 20000, Date.now() + 55000);
   const limit = Math.max(1, Math.min(options.limit ?? 5, 25));
-  const result: Result = { processed: 0, failed: 0, skipped: 0 };
+  const result: Result = { processed: 0, failed: 0, skipped: 0, actionNeeded: 0 };
   const deferred = options.accountId ? [] : await db.find(socialLifecycleStatuses, { [kind === "renew" ? "renewAfter" : "syncAfter"]: { $gt: new Date() }, ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}) }, { projection: { socialAccountId: 1 } });
   const accounts = await db.find(socialAccounts, { status: { $in: ["connected", "needs_review"] }, ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}), id: options.accountId ?? { $nin: deferred.map(state => state.socialAccountId) } }, { sort: { lastSyncAt: 1, id: 1 }, limit: 100 });
   for (const account of accounts) {
@@ -141,6 +151,7 @@ async function run(kind: "renew" | "analytics", options: Options): Promise<Resul
           if (current?.expiresAt && current.expiresAt.getTime() <= Date.now()) await db.update(socialAccounts, { id: account.id, workspaceId: account.workspaceId, status: { $ne: "disconnected" } }, { status: "needs_review", lastError: message });
         } else await saveStatus(account, { analyticsStatus: error instanceof SocialProviderError && error.status === 422 ? "unavailable" : "failed", analyticsMessage: message, syncAfter: new Date(Date.now() + 3600000) });
         result.failed++;
+        if (needsCustomerAction(error)) result.actionNeeded++;
       }
       return true;
     }, false);

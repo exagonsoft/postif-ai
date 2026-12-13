@@ -14,6 +14,17 @@ import { withWorkerDeadline } from "./worker-network";
 import { cleanupExpiredMediaUploads } from "./media-upload-intents";
 import { processConversationEvents } from "./conversation-runtime";
 
+/**
+ * Failures that should alert operators. Items only the customer can fix (reported as actionNeeded, such as a
+ * revoked social token) are recorded on their account and do not degrade the sweep, so one customer's
+ * expired connection cannot keep the platform alarm firing.
+ */
+export function platformFailures(result: unknown) {
+  if (!result || typeof result !== "object" || !("failed" in result)) return 0;
+  const { failed, actionNeeded } = result as { failed: unknown; actionNeeded?: unknown };
+  return Math.max(0, (Number(failed) || 0) - (Number(actionNeeded) || 0));
+}
+
 type Phase = { name: string; budget: number; run: (options: WorkerOptions) => Promise<unknown> };
 export async function runWorkerSweep() {
   const started = Date.now();
@@ -58,7 +69,7 @@ export async function runWorkerSweep() {
       });
       try {
         const result = await withWorkerDeadline(phaseDeadline, () => phase.run({ deadline: phaseDeadline }));
-        const partial = !!result && typeof result === "object" && "failed" in result && Number(result.failed) > 0;
+        const partial = platformFailures(result) > 0;
         if (partial) failed = true;
         results[phase.name] = { status: partial ? "degraded" : "completed", result };
         await db.update(workerStates, { key: `phase:${phase.name}`, token }, {

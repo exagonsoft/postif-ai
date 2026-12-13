@@ -9,7 +9,7 @@ const { encryptSecret } = await import("../src/lib/crypto.ts");
 const { AIRequestError, AI_REQUESTS_PER_MINUTE, generateMultiPlatformPosts, reconcileAIRequests } = await import("../src/lib/ai-engine.ts");
 const { queueMedia, refreshPendingMedia, cancelQueuedMedia } = await import("../src/lib/media-generation.ts");
 const { runRecurringPlanning } = await import("../src/lib/recurring-planner.ts");
-const { runWorkerSweep } = await import("../src/lib/worker-orchestrator.ts");
+const { platformFailures, runWorkerSweep } = await import("../src/lib/worker-orchestrator.ts");
 const { isWorkerAuthorized } = await import("../src/lib/worker-auth.ts");
 const { workerBudgetMs } = await import("../src/lib/worker-budget.ts");
 const { processDuePosts } = await import("../src/lib/publishing-worker.ts");
@@ -657,6 +657,14 @@ test("recurring planning creates real unapproved drafts and reuses durable perio
   assert.equal(rows("publishing_jobs").length, 0);
   assert.equal(rows("planning_runs")[0].status, "completed");
   assert.ok(rows("planning_schedules")[0].nextRunAt > new Date());
+});
+
+test("only platform failures degrade a sweep; customer-fixable items do not", () => {
+  assert.equal(platformFailures({ processed: 0, failed: 1, skipped: 0, actionNeeded: 1 }), 0, "A revoked customer token must not raise the platform alarm");
+  assert.equal(platformFailures({ processed: 0, failed: 3, actionNeeded: 1 }), 2);
+  assert.equal(platformFailures({ processed: 2, failed: 1 }), 1, "Phases without the distinction keep alerting on every failure");
+  assert.equal(platformFailures(5), 0);
+  assert.equal(platformFailures(undefined), 0);
 });
 
 test("phase failure is persisted without stopping other worker phases", async () => {

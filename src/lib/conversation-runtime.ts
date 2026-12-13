@@ -125,7 +125,7 @@ export async function processConversationEvents(options: { deadline: number; lim
     }, { sort: { availableAt: 1 }, limit: Math.min(20, options.limit) });
     return due.map(item => item.id);
   }, [] as number[]);
-  let processed = 0, failed = 0;
+  let processed = 0, failed = 0, actionNeeded = 0;
   for (const id of ids) {
     if (Date.now() > options.deadline - 500) break;
     const claimed = await db.transaction(async tx => {
@@ -163,7 +163,9 @@ export async function processConversationEvents(options: { deadline: number; lim
         error: error instanceof WorkflowError ? error.message : "Normalized conversation event processing failed.",
       });
       failed++;
+      // Workspace limits and invalid customer configuration are the customer's to fix, not a platform failure.
+      if (error instanceof WorkflowError && error.status < 500) actionNeeded++;
     }
   }
-  return { processed, failed };
+  return { processed, failed, actionNeeded };
 }

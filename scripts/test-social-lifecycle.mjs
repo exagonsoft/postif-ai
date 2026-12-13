@@ -1455,7 +1455,7 @@ test("LinkedIn approved organizations retain versioned posting", async () => {
 });
 test("managed analytics opt-out performs no provider calls and does not prevent token renewal", async () => {
   rows.get(socialCredentials.name)[0].encryptedCredentials = encryptSecret(JSON.stringify({ ...secret, analyticsEnabled: false }));
-  assert.deepEqual(await syncSocialAnalytics({ workspaceId: 1, accountId: 1 }), { processed: 0, failed: 0, skipped: 1 });
+  assert.deepEqual(await syncSocialAnalytics({ workspaceId: 1, accountId: 1 }), { processed: 0, failed: 0, skipped: 1, actionNeeded: 0 });
   assert.equal(calls.length, 0);
   transport = async () => reply({ access_token: "private-rotated-token", refresh_token: "private-rotated-refresh", expires_in: 7200 });
   assert.equal((await renewSocialCredentials({ workspaceId: 1, accountId: 1 })).processed, 1);
@@ -1488,7 +1488,7 @@ test("refresh rotates tenant tokens and preserves identity, API version and publ
     assert.equal(init.body.get("refresh_token"), secret.refreshToken);
     return reply({ access_token: "rotated-access-token", refresh_token: "rotated-refresh-token", expires_in: 7200, token_type: "bearer" });
   };
-  assert.deepEqual(await renewSocialCredentials({ workspaceId: 1, accountId: 1 }), { processed: 1, failed: 0, skipped: 0 });
+  assert.deepEqual(await renewSocialCredentials({ workspaceId: 1, accountId: 1 }), { processed: 1, failed: 0, skipped: 0, actionNeeded: 0 });
   const stored = JSON.parse(decryptSecret(list(socialCredentials)[0].encryptedCredentials));
   assert.equal(stored.refreshToken, "rotated-refresh-token");
   for (const key of ["accountId", "apiVersion", "privacyLevel", "madeForKids", "clientId", "clientSecret"]) assert.equal(stored[key], secret[key]);
@@ -1518,11 +1518,12 @@ test("registered public X clients use client_id without an invented client secre
 });
 test("unsupported grants, expired refresh tokens and cap violations never contact a provider", async () => {
   rows.get(socialAccounts.name)[0].platform = "facebook";
-  assert.equal((await renewSocialCredentials({ accountId: 1 })).failed, 1);
+  assert.deepEqual(await renewSocialCredentials({ accountId: 1 }), { processed: 0, failed: 1, skipped: 0, actionNeeded: 1 },
+    "An unsupported grant is the customer's to fix, not a platform failure");
   assert.match(list(socialLifecycleStatuses)[0].renewalMessage, /generic refresh/);
   rows.get(socialAccounts.name)[0].platform = "x";
   globalThis.postifLifecycleEntitlement.plan.maxChannels = 0;
-  assert.equal((await renewSocialCredentials({ accountId: 1 })).failed, 1);
+  assert.equal((await renewSocialCredentials({ accountId: 1 })).actionNeeded, 1, "A channel outside the plan needs customer action");
   assert.equal(calls.length, 0);
   await assert.rejects(() => exchangeSocialToken("youtube", { ...secret, refreshExpiresAt: new Date(0).toISOString() }, { refresh: true }), /expired/);
   assert.equal(calls.length, 0);
@@ -1530,7 +1531,13 @@ test("unsupported grants, expired refresh tokens and cap violations never contac
 test("malformed or rejected refresh never replaces stored secrets or exposes provider bodies", async () => {
   const original = list(socialCredentials)[0].encryptedCredentials;
   transport = async () => new Response("sensitive-provider-body customer-secret", { status: 401 });
-  assert.equal((await renewSocialCredentials({ accountId: 1 })).failed, 1);
+  const rejected = await renewSocialCredentials({ accountId: 1 });
+  assert.equal(rejected.failed, 1);
+  assert.equal(rejected.actionNeeded, 1, "A revoked token is the customer's to fix");
+  transport = async () => new Response("provider outage", { status: 503 });
+  const outage = await renewSocialCredentials({ accountId: 1 });
+  assert.equal(outage.failed, 1);
+  assert.equal(outage.actionNeeded, 0, "A provider outage must still reach operators");
   assert.equal(list(socialCredentials)[0].encryptedCredentials, original);
   assert.doesNotMatch(JSON.stringify(list(socialLifecycleStatuses)), /sensitive-provider-body|customer-secret/);
   transport = async () => reply({ access_token: "new-token-test", expires_in: -1 });

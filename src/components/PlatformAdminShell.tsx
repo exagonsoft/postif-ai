@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
-import { Activity, Building2, Coins, CreditCard, LayoutDashboard, LogOut, Moon, Package, ScrollText, ShieldCheck, Sun, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Activity, Building2, ChevronRight, Coins, CreditCard, LayoutDashboard, LogOut, Moon, Package, ScrollText, ShieldCheck, Sun, Users, Wallet, type LucideIcon } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { useTheme } from "./ThemeProvider";
 import { useToast } from "./ToastProvider";
@@ -27,9 +27,16 @@ const NAV_ICONS = {
 
 const labelKey = (href: string) => `common.admin.${href === "/app/admin" ? "overview" : href.split("/").at(-1)}`;
 
-export function PlatformAdminShell({ user, attention, children }: {
+/** Short console marker next to the logo. */
+function AdminBadge({ label }: { label: string }) {
+  return <span className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-400">{label}</span>;
+}
+
+export function PlatformAdminShell({ user, attention, environment, children }: {
   user: { name: string; email: string };
   attention?: PlatformAttention;
+  /** Billing environment, shown so live and sandbox are never confused. */
+  environment?: string;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -39,6 +46,7 @@ export function PlatformAdminShell({ user, attention, children }: {
   const { t } = useAppLanguage();
   const { collapsed, toggleSidebar } = useSidebarMode();
   const [signingOut, setSigningOut] = useState(false);
+  const current = [...PLATFORM_ADMIN_NAV].reverse().find(item => item.href === "/app/admin" ? pathname === item.href : pathname.startsWith(item.href));
 
   async function logout() {
     setSigningOut(true);
@@ -68,15 +76,12 @@ export function PlatformAdminShell({ user, attention, children }: {
 
   return <div className="flex min-h-screen">
     <aside className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:flex ${collapsed ? "w-20" : "w-64"}`}>
-      <div className={`relative flex h-16 items-center border-b border-[var(--border-subtle)] ${collapsed ? "justify-center px-2" : "px-4"}`}>
+      <div className={`relative flex h-16 items-center gap-2 border-b border-[var(--border-subtle)] ${collapsed ? "justify-center px-2" : "px-4"}`}>
         <BrandLogo href="/app/admin" compact={collapsed} />
+        {!collapsed && <AdminBadge label={t("common.platformConsole")} />}
         <div className="absolute -right-4 top-4 z-40">
           <SidebarModeToggle collapsed={collapsed} onToggle={toggleSidebar} controls="platform-sidebar-navigation" />
         </div>
-      </div>
-      <div className={`flex items-center gap-2 border-b border-[var(--border-subtle)] py-3 text-xs font-bold text-rose-400 ${collapsed ? "justify-center px-2" : "px-5"}`}>
-        <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className={collapsed ? "sr-only" : undefined}>{t("common.platformConsole")}</span>
       </div>
       <nav id="platform-sidebar-navigation" aria-label={t("common.platformNavigation")} className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
         {PLATFORM_ADMIN_GROUPS.map(group => <div key={group.key}>
@@ -114,12 +119,15 @@ export function PlatformAdminShell({ user, attention, children }: {
 
     <div className="flex min-w-0 flex-1 flex-col">
       <header className="glass-panel sticky top-0 z-30 border-b border-[var(--border-subtle)]">
-        <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3 lg:hidden">
-            <BrandLogo href="/app/admin" compact />
-            <span className="truncate text-xs font-bold text-rose-400">{t("common.platformConsole")}</span>
+        <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="lg:hidden"><BrandLogo href="/app/admin" compact /></span>
+            <nav aria-label={t("common.breadcrumb")} className="hidden min-w-0 items-center gap-2 text-sm lg:flex">
+              <Link href="/app/admin" className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">{t("common.platformConsole")}</Link>
+              {current && current.href !== "/app/admin" && <><ChevronRight className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" /><span className="truncate font-semibold">{t(labelKey(current.href))}</span></>}
+            </nav>
+            {environment && <span title={t("admin.environment")} className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${environment === "live" ? "bg-emerald-500/15 text-emerald-400" : "bg-amber-500/15 text-amber-400"}`}>{environment}</span>}
           </div>
-          <p className="hidden text-xs text-[var(--text-muted)] lg:block">{t("common.internalAccess")}</p>
           <div className="flex items-center gap-2">
             <LanguageSelector />
             <button type="button" onClick={toggleTheme} aria-label={t("common.theme")} className="rounded-xl p-2 hover:bg-violet-500/10">
@@ -144,7 +152,7 @@ export function PlatformAdminShell({ user, attention, children }: {
           })}
         </nav>
       </header>
-      <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">{children}</main>
+      <main className="w-full min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
     </div>
   </div>;
 }

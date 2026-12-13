@@ -10,6 +10,7 @@ import { getAuthContext } from "@/lib/auth";
 import { AppShell } from "@/components/AppShell";
 import { PlatformAdminShell } from "@/components/PlatformAdminShell";
 import { getPlatformAttention } from "@/lib/platform-admin";
+import { getPayPalEnvironment } from "@/lib/paypal";
 import { privatePageMetadata } from "@/lib/seo";
 import { localizeNotification } from "@/lib/notification-text";
 export async function generateMetadata() {
@@ -17,6 +18,10 @@ export async function generateMetadata() {
   return privatePageMetadata(t("customer.text.15"));
 }
 export const dynamic = "force-dynamic";
+/** The console must open even when PAYPAL_ENVIRONMENT is misconfigured; billing pages report that error. */
+function safeEnvironment() {
+  try { return getPayPalEnvironment(); } catch { return undefined; }
+}
 export default async function ApplicationLayout({ children, }: {
     children: React.ReactNode;
 }) {
@@ -27,7 +32,7 @@ export default async function ApplicationLayout({ children, }: {
         redirect("/login");
     }
     if (ctx.user.systemRole === "operator") {
-        return <PlatformAdminShell user={{ name: ctx.user.name, email: ctx.user.email }} attention={await getPlatformAttention()}>{children}</PlatformAdminShell>;
+        return <PlatformAdminShell user={{ name: ctx.user.name, email: ctx.user.email }} attention={await getPlatformAttention()} environment={safeEnvironment()}>{children}</PlatformAdminShell>;
     }
     if (!ctx.workspace) redirect("/login");
     // Runs on every app page: independent, bounded queries in parallel; counts stay in the database.

@@ -29,7 +29,7 @@ export default async function OperatorAdminConsolePage() {
   const share = costs.costShare;
 
   return <div className="space-y-8">
-    <AdminPageHeader title={t("admin.overview.title")} description={t("admin.overview.summary", { environment: overview.environment })} />
+    <AdminPageHeader title={t("admin.overview.title")} description={t("admin.overview.summary")} />
 
     <section aria-labelledby="attention-title" className="surface-card rounded-3xl p-5">
       <h2 id="attention-title" className="text-sm font-bold">{t("admin.attention.title")}</h2>

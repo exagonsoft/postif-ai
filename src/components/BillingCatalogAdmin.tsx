@@ -128,13 +128,11 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
         plan.slug === "free" ? t("admin.catalog.freePublished") : t("admin.catalog.published", { name: plan.draft.name }), plan.id);
     } finally { setPublishingId(null); }
   }
-  return <section ref={catalogRef} className="surface-card space-y-6 rounded-3xl p-6">
-    <div>
-      <h2 className="text-xl font-bold">{t("admin.catalog.title", { environment: catalog.environment })}</h2>
+  return <section ref={catalogRef} aria-label={t("admin.catalog.title", { environment: catalog.environment })} className="space-y-4">
+    <div className="space-y-4">
       <CatalogBlockControls containerRef={catalogRef} />
-      <p className="mt-2 text-xs text-[var(--text-muted)]">{t("admin.catalog.blocksHelp")}</p>
-      <details className="mt-4 rounded-xl border border-[var(--border-subtle)] p-4">
-        <summary className="cursor-pointer py-2 font-semibold">{t("admin.catalog.statusHelp")}</summary>
+      <details className="surface-card rounded-2xl px-5 py-3">
+        <summary className="cursor-pointer py-2 font-bold">{t("admin.catalog.statusHelp")}</summary>
         <div className="pt-2">
       <p className="mt-2 text-sm"><strong>{t("admin.catalog.mongoLocal")}</strong> {t("admin.catalog.recordsHelp")}</p>
       <p className="mt-2 text-xs text-[var(--text-muted)]">{t("admin.catalog.readAt", { date: formatDate(catalog.readAt) })}</p>
@@ -154,8 +152,8 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
     {feedbackPlanId === null && message && <p role="status" className="text-emerald-400">{message}</p>}
     <fieldset disabled={busy} className="space-y-6 disabled:opacity-60">
       {!catalog.products.length && !catalog.plans.length && <button className={control} type="button" onClick={() => void perform({ action: "initialize_defaults" }, t("admin.catalog.initialized"))}>{t("admin.catalog.initialize")}</button>}
-      <details open className="rounded-2xl border border-[var(--border-subtle)] p-4">
-        <summary className="cursor-pointer py-2 text-lg font-bold">{t("admin.catalog.plans", { count: formatNumber(catalog.plans.length) })}</summary>
+      <details open className="surface-card rounded-2xl px-5 py-3">
+        <summary className="cursor-pointer py-2 font-bold">{t("admin.catalog.plans", { count: formatNumber(catalog.plans.length) })}</summary>
         <div className="space-y-3 pt-3">
         <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.chooseHelp")}</p>
         {catalog.plans.map(plan => <CatalogPlanCard key={plan.id} plan={plan}
@@ -207,8 +205,8 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
         </CatalogPlanCard>)}
         </div>
       </details>
-      <details ref={draftRef} className="rounded-2xl border border-[var(--border-subtle)] p-4">
-        <summary className="cursor-pointer py-2 text-lg font-bold">{t(editingId ? "admin.catalog.editDraft" : "admin.catalog.createDraft")}</summary>
+      <details ref={draftRef} className="surface-card rounded-2xl px-5 py-3">
+        <summary className="cursor-pointer py-2 font-bold">{t(editingId ? "admin.catalog.editDraft" : "admin.catalog.createDraft")}</summary>
         <div className="space-y-3 pt-3">
         <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.draftHelp")}</p>
         <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.editDetailsHelp")}</p>
@@ -233,7 +231,7 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
         </form>
         </div>
       </details>
-      <details className="rounded-2xl border border-[var(--border-subtle)] p-4">
+      <details className="surface-card rounded-2xl px-5 py-3">
         <summary className="cursor-pointer py-2 font-semibold">{t("admin.catalog.products")}</summary>
         <div className="mt-3 space-y-3">
           <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.productsHelp")}</p>

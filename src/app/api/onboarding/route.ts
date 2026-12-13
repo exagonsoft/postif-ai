@@ -1,3 +1,4 @@
+import { notificationFields } from "@/lib/notification-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { workspaces, workspaceMembers, brands, aiConfigurations, agentConfigurations, notifications, auditLogs, sessions, } from "@/db/schema";
@@ -145,8 +146,7 @@ export async function POST(req: Request) {
                 workspaceId: workspace.id,
                 userId: ctx.user.id,
                 type: "agent_action",
-                title: `Workspace '${workspaceName}' is ready`,
-                message: `Brand profile saved for ${brandName}. Connect your own platform credentials to enable publishing.`,
+                ...notificationFields({ titleKey: "notify.onboarding.title", messageKey: "notify.onboarding.message", values: { workspace: workspaceName, brand: brandName } }),
                 actionHref: "/app/social",
             });
             await tx.insert(auditLogs, {

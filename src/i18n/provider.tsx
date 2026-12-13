@@ -20,6 +20,9 @@ export function AppLanguageProvider({ initialLocale, children }: { initialLocale
   const setLocale = useCallback((next: Locale) => {
     if (!isLocale(next)) throw new Error("Unsupported application language.");
     document.cookie = localeCookie(next, window.location.protocol === "https:");
+    // Best effort: signed-in users also get emails and push notifications in this language.
+    void Promise.resolve().then(() => fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "set_locale", locale: next }) })).catch(() => {});
     updateLocale(next);
     startTransition(() => router.refresh());
   }, [router]);

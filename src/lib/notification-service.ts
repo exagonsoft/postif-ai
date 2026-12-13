@@ -5,11 +5,18 @@ import { mailReadiness, renderMail, sendMail } from "./mailer";
 import * as webpush from "web-push";
 import { deadlineSignal, hasTime, type WorkerOptions } from "./worker-budget";
 import { workerNotices } from "@/db/worker-schema";
+import { localizeNotification, notificationActionLabel, notificationFields, type NotificationContent, type LocalizableNotification } from "./notification-text";
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-export async function queueWorkspaceNotification(tx: Transaction, key: string, workspaceId: number, type: string, title: string, message: string, actionHref: string, approversOnly = false) {
-    await tx.insert(workerNotices, { key, workspaceId, type, title, message, actionHref, approversOnly }, { ignoreDuplicates: true });
+export type { NotificationContent } from "./notification-text";
+export async function queueWorkspaceNotification(tx: Transaction, key: string, workspaceId: number, type: string, content: NotificationContent, actionHref: string, approversOnly = false) {
+    await tx.insert(workerNotices, { key, workspaceId, type, ...notificationFields(content), actionHref, approversOnly }, { ignoreDuplicates: true });
 }
-export async function notifyWorkspace(tx: Transaction, workspaceId: number, type: string, title: string, message: string, actionHref: string, approversOnly = false) {
+export async function notifyWorkspace(tx: Transaction, workspaceId: number, type: string, content: NotificationContent, actionHref: string, approversOnly = false) {
+    await fanOutNotification(tx, workspaceId, type, notificationFields(content), actionHref, approversOnly);
+}
+async function fanOutNotification(tx: Transaction, workspaceId: number, type: string, text: LocalizableNotification, actionHref: string, approversOnly: boolean) {
+    const { title, message, titleKey = null, messageKey = null, values = null } = text;
+    const stored = { title, message, titleKey, messageKey, values };
     const members = await tx.find(workspaceMembers, and(eq("workspaceId", workspaceId), eq("status", "active")), {});
     const [workspace] = await tx.find(workspaces, eq("id", workspaceId), {});
     const recipients = new Set(members.filter(m => !approversOnly || ["owner", "admin", "approver"].includes(m.role)).map(m => m.userId).filter((id): id is number => id !== null));
@@ -18,10 +25,10 @@ export async function notifyWorkspace(tx: Transaction, workspaceId: number, type
     for (const userId of recipients) {
         const [prefs] = await tx.find(notificationPreferences, eq("userId", userId), {});
         if (prefs?.onsite !== false)
-            await tx.insert(notifications, { workspaceId, userId, type, title, message, actionHref });
+            await tx.insert(notifications, { workspaceId, userId, type, ...stored, actionHref });
         for (const channel of ["email", "push"] as const)
             if (prefs?.[channel]) {
-                await tx.insert(notificationDeliveries, { userId, channel, title, message, actionHref });
+                await tx.insert(notificationDeliveries, { userId, channel, ...stored, actionHref });
             }
     }
 }
@@ -38,7 +45,7 @@ export async function deliverNotifications({ deadline = Date.now() + 20000, limi
             await db.transaction(async tx => {
                 const [current] = await tx.find(workerNotices, { id: notice.id, status: "queued" }, { lock: true });
                 if (!current) return;
-                await notifyWorkspace(tx, current.workspaceId, current.type, current.title, current.message, current.actionHref, current.approversOnly);
+                await fanOutNotification(tx, current.workspaceId, current.type, current, current.actionHref, current.approversOnly);
                 await tx.update(workerNotices, { id: current.id, status: "queued" }, { status: "completed" });
             });
         } catch {
@@ -69,14 +76,15 @@ export async function deliverNotifications({ deadline = Date.now() + 20000, limi
             let attempted = false;
             try {
                 const href = new URL(item.actionHref, process.env.APP_URL).toString();
+                const [user] = await tx.find(users, eq("id", item.userId), {});
+                if (!user)
+                    throw new Error("Recipient no longer exists.");
+                const { title, message } = localizeNotification(item, user.locale);
                 if (item.channel === "email") {
-                    const [user] = await tx.find(users, eq("id", item.userId), {});
-                    if (!user)
-                        throw new Error("Recipient no longer exists.");
                     const timeout = Math.max(1, Math.min(10000, deadline - Date.now() - 500));
                     attempted = true;
-                    await sendMail({ to: user.email, subject: item.title,
-                        ...renderMail({ heading: item.title, paragraphs: [item.message], actionLabel: "Open POSTIF-AI", actionUrl: href }),
+                    await sendMail({ to: user.email, subject: title,
+                        ...renderMail({ heading: title, paragraphs: [message], actionLabel: notificationActionLabel(user.locale), actionUrl: href }),
                         messageId: `<postif-notification-${item.id}@${new URL(process.env.APP_URL!).hostname}>` }, { connection: timeout, socket: timeout });
                 }
                 else {
@@ -88,7 +96,7 @@ export async function deliverNotifications({ deadline = Date.now() + 20000, limi
                         if (!hasTime(deadline, 500)) throw new Error("Push deadline exceeded.");
                         try {
                             attempted = true;
-                            const details = webpush.generateRequestDetails({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, JSON.stringify({ title: item.title, body: item.message, url: href, tag: `postif-${item.id}` }), { TTL: 86400 });
+                            const details = webpush.generateRequestDetails({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, JSON.stringify({ title, body: message, url: href, tag: `postif-${item.id}` }), { TTL: 86400 });
                             const response = await fetch(details.endpoint, { method: details.method,
                                 headers: Object.fromEntries(Object.entries(details.headers).map(([key, value]) => [key, String(value)])),
                                 body: new Uint8Array(details.body), redirect: "error", signal: deadlineSignal(deadline - 500, 10000) });

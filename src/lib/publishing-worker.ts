@@ -20,7 +20,7 @@ async function updatePostResult(postId: number) {
       await tx.update(posts, { id: postId }, { status: "published", publishedAt: new Date(), updatedAt: new Date() });
       await consumePublishingReservation(post.workspaceId, post.id, tx);
       await tx.update(workspaces, { id: post.workspaceId }, { postsPublishedThisMonth: increment(1) });
-      if (post.notifyOnPublish) await queueWorkspaceNotification(tx, `published:${post.id}`, post.workspaceId, "publish_success", "Post published", `"${post.title}" was confirmed by every selected platform.`, "/app/calendar");
+      if (post.notifyOnPublish) await queueWorkspaceNotification(tx, `published:${post.id}`, post.workspaceId, "publish_success", { titleKey: "notify.published.title", messageKey: "notify.published.message", values: { post: post.title } }, "/app/calendar");
     } else if (jobs.some(job => ["processing", "queued", "retrying", "uncertain"].includes(job.status))) {
       await tx.update(posts, { id: postId }, { status: "publishing", updatedAt: new Date() });
     } else if (jobs.some(job => ["failed", "blocked"].includes(job.status))) {
@@ -147,7 +147,12 @@ async function processPublishingJobs(scope: object, deadline: number, limit: num
           if (!changed) return;
           if (!uncertain && !retryable && !manualPending) await releasePublishingReservation(post.workspaceId, post.id, tx);
           if (providerError && [401, 403].includes(providerError.status)) await tx.update(socialAccounts, { id: account.id }, { status: "needs_review", lastError: message });
-          if (!retryable && !manualPending && post.notifyOnPublish) await queueWorkspaceNotification(tx, `publish-failed:${job.id}:${job.attempts}`, post.workspaceId, "publish_failed", uncertain ? "Publishing needs verification" : "Publishing failed", `"${post.title}": ${message}`, "/app/calendar");
+          if (!retryable && !manualPending && post.notifyOnPublish) await queueWorkspaceNotification(tx, `publish-failed:${job.id}:${job.attempts}`, post.workspaceId, "publish_failed", {
+            titleKey: uncertain ? "notify.publishFailed.uncertainTitle" : "notify.publishFailed.title",
+            // Provider error details come from third-party APIs and stay verbatim; only our own fallback is translated.
+            messageKey: providerError?.message ? "notify.publishFailed.detail" : "notify.publishFailed.generic",
+            values: { post: post.title, detail: providerError?.message ?? "" },
+          }, "/app/calendar");
         });
         await updatePostResult(post.id);
       }

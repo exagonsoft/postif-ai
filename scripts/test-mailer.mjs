@@ -53,7 +53,19 @@ try {
   delete process.env.SMTP_URL;
   assert.equal(await sendInvitationEmail({ to: "new@example.test", inviterName: "Ana", workspaceName: "Acme", role: "editor" }), false);
   assert.equal(messages.length, 1);
-  console.log("Mailer checks passed: config validation, shared TLS policy, escaping, deadlines, localized invitations.");
+  // Stored notifications carry keys + values and render in each reader's language.
+  const { notificationFields, localizeNotification, notificationActionLabel } = await import("../src/lib/notification-text.ts");
+  const stored = notificationFields({ titleKey: "notify.publishFailed.title", messageKey: "notify.publishFailed.detail", values: { post: "Launch {post}", detail: "HTTP 400" } });
+  assert.equal(stored.title, "Publishing failed");
+  assert.equal(stored.message, "\"Launch {post}\": HTTP 400", "Values are inserted once, never re-interpolated");
+  assert.deepEqual(localizeNotification(stored, "es"), { title: "La publicación falló", message: "\"Launch {post}\": HTTP 400" });
+  assert.equal(localizeNotification(stored, "de").title, "Veröffentlichung fehlgeschlagen");
+  assert.equal(localizeNotification(stored, "xx").title, "Publishing failed", "Unknown locales fall back to English");
+  assert.deepEqual(localizeNotification({ title: "Legacy", message: "Old row" }, "es"), { title: "Legacy", message: "Old row" }, "Rows without keys keep their stored text");
+  assert.equal(localizeNotification({ ...stored, titleKey: "no.such.key" }, "es").title, "Publishing failed");
+  assert.throws(() => notificationFields({ titleKey: "no.such.key", messageKey: "notify.published.message" }), /Unknown notification/);
+  assert.equal(notificationActionLabel("pt-BR"), "Abrir POSTIF-AI");
+  console.log("Mailer checks passed: config validation, shared TLS policy, escaping, deadlines, localized invitations and notifications.");
 } finally {
   nodemailer.createTransport = originalTransport;
   for (const [key, value] of Object.entries(originalEnv)) {

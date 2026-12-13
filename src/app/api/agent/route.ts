@@ -1,3 +1,4 @@
+import { notificationFields } from "@/lib/notification-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { agentConfigurations, agentActions, notifications, auditLogs } from "@/db/schema";
@@ -146,8 +147,9 @@ export async function POST(req: Request) {
                 workspaceId: ctx.workspace.id,
                 userId: ctx.user.id,
                 type: "agent_action",
-                title: `Agent proposal ${decision}`,
-                message: `'${item.title}' was ${decision} by ${ctx.user.name}.`,
+                ...notificationFields(decision === "approved"
+                    ? { titleKey: "notify.agent.approvedTitle", messageKey: "notify.agent.approvedMessage", values: { item: item.title, name: ctx.user.name } }
+                    : { titleKey: "notify.agent.rejectedTitle", messageKey: "notify.agent.rejectedMessage", values: { item: item.title, name: ctx.user.name } }),
                 actionHref: "/app/agent",
             });
             await db.insert(auditLogs, {

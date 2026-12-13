@@ -10,7 +10,7 @@ import { WorkflowError } from "@/lib/post-policy";
 import { validateAccountRegistration } from "@/lib/account-registration";
 import { mailReadiness } from "@/lib/mailer";
 import { getRequestLocale } from "@/i18n/server";
-import type { Locale } from "@/i18n/locale";
+import { isLocale, LOCALE_COOKIE, type Locale } from "@/i18n/locale";
 
 /** Sends after the response, so timing, cooldowns and SMTP failures never reveal whether an account exists. */
 function sendAccountEmailAfterResponse(email: string, purpose: "verify_email" | "reset_password", locale: Locale) {
@@ -49,6 +49,13 @@ export async function POST(req: Request) {
             await requestAccountEmail(ctx.user.email, "verify_email", await getRequestLocale());
             return NextResponse.json({ ok: true });
         }
+        if (action === "set_locale") {
+            if (!isLocale(body.locale)) throw new WorkflowError("Unsupported application language.");
+            const ctx = await getAuthContext();
+            if (!ctx) return NextResponse.json({ ok: true, saved: false });
+            if (ctx.user.locale !== body.locale) await db.update(users, { id: ctx.user.id }, { locale: body.locale });
+            return NextResponse.json({ ok: true, saved: true });
+        }
         if (action === "verify_email" || action === "reset_password") {
             const result = await completeAccountAction(String(body.token || ""), action, typeof body.password === "string" ? body.password : undefined);
             return NextResponse.json(result);
@@ -69,6 +76,9 @@ export async function POST(req: Request) {
                 expiresAt,
             });
             const cookieStore = await cookies();
+            // Remember an explicitly chosen language so emails and push notifications use it.
+            const chosenLocale = cookieStore.get(LOCALE_COOKIE)?.value;
+            if (isLocale(chosenLocale) && user.locale !== chosenLocale) await db.update(users, { id: user.id }, { locale: chosenLocale });
             cookieStore.set(SESSION_COOKIE_NAME, token, {
                 httpOnly: true,
                 secure: process.env.NODE_ENV === "production",
@@ -96,6 +106,7 @@ export async function POST(req: Request) {
                 passwordHash,
                 systemRole: "user",
                 emailVerified: false,
+                locale: await getRequestLocale(),
             });
             const slug = `${workspaceName
                 .toLowerCase()

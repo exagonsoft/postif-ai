@@ -89,6 +89,7 @@ planningRuns.indexes.push({ workspaceId: 1, createdAt: -1 });
 
 export interface WorkerNotice {
   id: number; key: string; workspaceId: number; type: string; title: string; message: string;
+  titleKey?: string | null; messageKey?: string | null; values?: Record<string, string> | null;
   actionHref: string; approversOnly: boolean; status: string; attempts: number; availableAt: Date;
 }
 export const workerNotices = model<WorkerNotice>("worker_notices", ["key"], () => ({

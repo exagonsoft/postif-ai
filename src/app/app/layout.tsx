@@ -10,6 +10,7 @@ import { getAuthContext } from "@/lib/auth";
 import { AppShell } from "@/components/AppShell";
 import { PlatformAdminShell } from "@/components/PlatformAdminShell";
 import { privatePageMetadata } from "@/lib/seo";
+import { localizeNotification } from "@/lib/notification-text";
 export async function generateMetadata() {
   const { t } = await getServerI18n();
   return privatePageMetadata(t("customer.text.15"));
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
 export default async function ApplicationLayout({ children, }: {
     children: React.ReactNode;
 }) {
-  const { t } = await getServerI18n();
+  const { t, locale } = await getServerI18n();
 
     const ctx = await getAuthContext();
     if (!ctx || !ctx.user) {
@@ -52,8 +53,7 @@ export default async function ApplicationLayout({ children, }: {
         }))} activeBrandName={ctx.activeBrand?.name || ctx.workspace.name} memberRole={ctx.memberRole} notifications={wsNotifications.map((n) => ({
             id: n.id,
             type: n.type,
-            title: n.title,
-            message: n.message,
+            ...localizeNotification(n, locale),
             isRead: n.isRead,
             actionHref: n.actionHref,
             createdAt: n.createdAt.toISOString(),

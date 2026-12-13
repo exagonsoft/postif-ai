@@ -228,7 +228,9 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
                 });
         }
         if (post.status === "pending_approval" && (existing?.status !== "pending_approval" || contentChanged)) {
-            await notifyWorkspace(tx, ctx.workspaceId, "approval_requested", publishing.isTeamWorkspace ? "Post ready for approval" : "Your post is ready to review", `“${post.title}” is waiting for ${publishing.isTeamWorkspace ? "team approval" : "your review"}.`, "/app/posts", true);
+            await notifyWorkspace(tx, ctx.workspaceId, "approval_requested", publishing.isTeamWorkspace
+                ? { titleKey: "notify.approval.teamTitle", messageKey: "notify.approval.teamMessage", values: { post: post.title } }
+                : { titleKey: "notify.approval.soloTitle", messageKey: "notify.approval.soloMessage", values: { post: post.title } }, "/app/posts", true);
         }
         await tx.insert(auditLogs, { workspaceId: ctx.workspaceId, actorEmail: ctx.email, action: `post.${post.status}`, resourceType: "post", resourceId: String(post.id), metadata: { requiresApproval, approvedBy: post.approvedBy } });
         return post;

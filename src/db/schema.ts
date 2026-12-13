@@ -32,6 +32,8 @@ export interface UsersDocument {
   passwordHash: string;
   systemRole: string;
   emailVerified: boolean;
+  /** Preferred UI/email language (see src/i18n/locale.ts). Absent until the user picks or signs in with one. */
+  locale?: string | null;
   createdAt: Date;
 }
 export const users = defineCollection<UsersDocument>("users", {
@@ -440,6 +442,10 @@ export interface NotificationsDocument {
   type: string;
   title: string;
   message: string;
+  /** Translation keys and values; title/message hold the English fallback. Absent on legacy rows. */
+  titleKey?: string | null;
+  messageKey?: string | null;
+  values?: Record<string, string> | null;
   isRead: boolean;
   actionHref: string;
   createdAt: Date;
@@ -531,6 +537,10 @@ export interface NotificationDeliveriesDocument {
   channel: string;
   title: string;
   message: string;
+  /** Translation keys and values; title/message hold the English fallback. Absent on legacy rows. */
+  titleKey?: string | null;
+  messageKey?: string | null;
+  values?: Record<string, string> | null;
   actionHref: string;
   status: string;
   attempts: number;

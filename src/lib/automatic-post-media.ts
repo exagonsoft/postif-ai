@@ -27,7 +27,11 @@ export async function reconcileAutomaticPostMedia({ deadline, limit = 20, target
                     : asset?.generationError || "Automatic media generation failed. Review the media settings and retry.";
                 await tx.update(posts, eq("id", post.id), { status: "media_failed", approvalNote: message, approvedAt: null, approvedBy: null, updatedAt: new Date() });
                 if (post.notifyOnPublish)
-                    await queueWorkspaceNotification(tx, `media-failed:${post.id}:${post.automaticMediaId}`, post.workspaceId, "publish_failed", post.mediaDraft ? "Media draft needs attention" : "Scheduled post needs attention", `${post.title}: ${message}`, "/app/posts");
+                    await queueWorkspaceNotification(tx, `media-failed:${post.id}:${post.automaticMediaId}`, post.workspaceId, "publish_failed", {
+                        titleKey: post.mediaDraft ? "notify.mediaFailed.draftTitle" : "notify.mediaFailed.scheduledTitle",
+                        messageKey: expired && asset?.generationStatus === "ready" ? "notify.mediaFailed.expired" : asset?.generationError ? "notify.mediaFailed.detail" : "notify.mediaFailed.generic",
+                        values: { post: post.title, detail: asset?.generationError ?? "" },
+                    }, "/app/posts");
                 return { kind: post.automaticMedia?.kind || "unknown", result: "failed" };
             }
             const status = post.mediaDraft || needsTikTokReview ? "draft" : post.requiresApproval ? "pending_approval" : "scheduled";
@@ -38,7 +42,11 @@ export async function reconcileAutomaticPostMedia({ deadline, limit = 20, target
             }
             if (post.requiresApproval) {
                 const { isTeamWorkspace } = await getWorkspacePublishing(post.workspaceId, tx);
-                await queueWorkspaceNotification(tx, `media-ready:${post.id}:${asset.id}`, post.workspaceId, "approval_requested", isTeamWorkspace ? "Post and generated media ready for team approval" : "Your post and media are ready to review", `“${post.title}” is ready. Review the text and generated ${asset.assetType} before publishing.`, "/app/posts", true);
+                await queueWorkspaceNotification(tx, `media-ready:${post.id}:${asset.id}`, post.workspaceId, "approval_requested", {
+                    titleKey: isTeamWorkspace ? "notify.mediaReady.teamTitle" : "notify.mediaReady.soloTitle",
+                    messageKey: asset.assetType === "video" ? "notify.mediaReady.video" : asset.assetType === "gif" ? "notify.mediaReady.gif" : "notify.mediaReady.image",
+                    values: { post: post.title },
+                }, "/app/posts", true);
             }
             else {
                 for (const platform of post.platforms)

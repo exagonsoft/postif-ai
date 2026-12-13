@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { cookies } from "next/headers";
 import { db } from "@/db";
 import { users, sessions, workspaces, workspaceMembers, brands, aiConfigurations, agentConfigurations } from "@/db/schema";
@@ -8,6 +8,21 @@ import { getAuthContext, SESSION_COOKIE_NAME } from "@/lib/auth";
 import { completeAccountAction, requestAccountEmail } from "@/lib/account-email";
 import { WorkflowError } from "@/lib/post-policy";
 import { validateAccountRegistration } from "@/lib/account-registration";
+import { mailReadiness } from "@/lib/mailer";
+import { getRequestLocale } from "@/i18n/server";
+import type { Locale } from "@/i18n/locale";
+
+/** Sends after the response, so timing, cooldowns and SMTP failures never reveal whether an account exists. */
+function sendAccountEmailAfterResponse(email: string, purpose: "verify_email" | "reset_password", locale: Locale) {
+    after(async () => {
+        try {
+            await requestAccountEmail(email, purpose, locale);
+        }
+        catch (error) {
+            console.error("Account email was not sent", { purpose, type: error instanceof Error ? error.name : "unknown" });
+        }
+    });
+}
 export async function POST(req: Request) {
     try {
         const body = await req.json();
@@ -24,13 +39,14 @@ export async function POST(req: Request) {
         if (action === "recover_password") {
             const email = String(body.email || "").trim().toLowerCase();
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new WorkflowError("Enter a valid email address.");
-            await requestAccountEmail(email, "reset_password");
+            if (!mailReadiness()) throw new WorkflowError("Account email is unavailable until SMTP is configured.", 503);
+            sendAccountEmailAfterResponse(email, "reset_password", await getRequestLocale());
             return NextResponse.json({ ok: true, message: "If this email has an account, a recovery link has been sent." });
         }
         if (action === "send_verification") {
             const ctx = await getAuthContext();
             if (!ctx) throw new WorkflowError("Sign in to verify your email.", 401);
-            await requestAccountEmail(ctx.user.email, "verify_email");
+            await requestAccountEmail(ctx.user.email, "verify_email", await getRequestLocale());
             return NextResponse.json({ ok: true });
         }
         if (action === "verify_email" || action === "reset_password") {
@@ -138,6 +154,8 @@ export async function POST(req: Request) {
                 path: "/",
                 expires: expiresAt,
             });
+            // Account creation and sign-in must neither wait for nor fail on SMTP.
+            if (mailReadiness()) sendAccountEmailAfterResponse(newUser.email, "verify_email", await getRequestLocale());
             return NextResponse.json({ ok: true, redirectTo: "/onboarding" });
         }
         if (action === "switch_workspace") {

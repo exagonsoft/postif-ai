@@ -10,6 +10,7 @@ import { deadlineSignal, hasTime, type WorkerOptions } from "./worker-budget";
 import { getCreditEpoch } from "./subscriptions";
 import { reserveCredits, restoreCredits } from "./ai-credit-wallet";
 import { verifyGifEncoder, videoToGif } from "./gif-generation";
+import { assertManagedAiAvailable } from "./ai-costs";
 import { backgroundImageModelSupported, backgroundImageResult, configuredImageModel, configuredImageQuality, pollBackgroundImage, submitBackgroundImage } from "./openai-background-images";
 import { withWorkerDeadline } from "./worker-network";
 import { mediaDiagnostic } from "./media-diagnostics";
@@ -154,6 +155,7 @@ export async function queueMedia(workspaceId: number, brandId: number, userId: n
     assertMediaStorageConfigured();
     validCreditBalance(workspace.aiCreditsBalance);
     const payer = await mediaPayer(tx, workspaceId, input.kind);
+    if (payer.billingMode === "managed") await assertManagedAiAvailable(tx);
     if (input.kind === "gif") {
       try { await verifyGifEncoder({ deadline: Date.now() + 2500 }); }
       catch (error) { throw new WorkflowError(error instanceof Error ? error.message : "FFmpeg is unavailable in this Next.js runtime.", 409); }

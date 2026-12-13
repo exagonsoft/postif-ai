@@ -1,3 +1,4 @@
+import { assertManagedAiAvailable } from "./ai-costs";
 import { z } from "zod";
 import { db } from "@/db";
 import { aiConfigurations, aiUsageRecords, workspaces, type PlatformVariant } from "@/db/schema";
@@ -141,6 +142,7 @@ async function execute<T>(workspaceId: number, userId: number | undefined, opera
     const [configuration] = await tx.find(aiConfigurations, { workspaceId });
     const mode = plan.allowsConfigurableAiMode ? configuration?.mode ?? workspace.aiBillingMode : plan.defaultAiMode;
     if (!["byok", "managed"].includes(mode)) throw new Error("Invalid AI billing mode.");
+    if (mode === "managed") await assertManagedAiAvailable(tx);
     const apiKey = mode === "byok"
       ? configuration?.encryptedApiKey && decryptSecret(configuration.encryptedApiKey)
       : process.env.OPENAI_API_KEY;

@@ -1,3 +1,4 @@
+import { evaluateSpendGuard } from "./ai-costs";
 import { randomUUID } from "node:crypto";
 import { db } from "@/db";
 import { workerStates } from "@/db/worker-schema";
@@ -44,6 +45,7 @@ export async function runWorkerSweep() {
     { name: "notifications", budget: 5000, run: options => deliverNotifications({ ...options, limit: 2 }) },
     { name: "billing_reconciliation", budget: 5000, run: options => refreshSubscriptionAllowances({ ...options, limit: 1, reconcile: true }) },
     { name: "media_upload_cleanup", budget: 4000, run: options => cleanupExpiredMediaUploads({ ...options, limit: 3 }) },
+    { name: "spend_guard", budget: 6000, run: () => evaluateSpendGuard() },
     { name: "conversation_events", budget: 2500, run: options => processConversationEvents({ deadline: options.deadline ?? Date.now(), limit: 10 }) },
   ];
   const claim = await db.transaction(async tx => {

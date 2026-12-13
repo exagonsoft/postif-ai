@@ -27,6 +27,9 @@ S3_MEDIA_PREFIX=media/
 
 # Optional Managed AI. Customers can configure encrypted OpenAI BYOK in their workspace.
 OPENAI_API_KEY=
+# Optional OpenAI admin key limited to the api.usage.read scope. Lets the AI spend guard compare real OpenAI
+# spend with what the app recorded, to detect a key used outside the app. Never used for generation.
+# OPENAI_ADMIN_KEY=
 # OPENAI_IMAGE_MODEL=gpt-image-2.6-flare
 # Image quality: low, medium (default) or high. It sets the cost per image.
 # OPENAI_IMAGE_QUALITY=medium

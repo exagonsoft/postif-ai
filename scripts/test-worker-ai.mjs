@@ -470,6 +470,21 @@ test("invalid balances fail before reservation or provider spending", async () =
   assert.equal(rows("ai_requests").length, 0);
 });
 
+test("a paused spend guard stops managed text and media before any credit or provider call", async () => {
+  const { rows } = fakeDatabase();
+  rows("ai_spend_guard").push({ id: 1, key: "global", state: "paused", floorUsd: 5, reason: "Unexplained Runway spend." });
+  globalThis.fetch = async () => { throw new Error("Unexpected provider call"); };
+  await assert.rejects(generateMultiPlatformPosts(input), error => error.status === 503 && /Managed AI is temporarily paused. No credits were charged/.test(error.message));
+  await assert.rejects(queueMedia(1, 3, 7, { prompt: "An image", kind: "image", aspectRatio: "1:1" }), error => error.status === 503);
+  assert.equal(rows("workspaces")[0].aiCreditsBalance, 1000);
+  assert.equal(rows("media_assets").length, 0);
+  assert.equal(rows("ai_usage_records").length, 0);
+  rows("ai_spend_guard")[0].state = "active";
+  globalThis.fetch = async () => completion(generated);
+  await generateMultiPlatformPosts(input);
+  assert.ok(rows("workspaces")[0].aiCreditsBalance < 1000, "Managed AI works again once the guard is active");
+});
+
 test("delayed AI and media refunds cannot recreate credits after an allowance reset", async () => {
   const { rows, repo } = fakeDatabase();
   const asset = await queueMedia(1, 3, 7, { prompt: "An image", kind: "image", aspectRatio: "1:1" });

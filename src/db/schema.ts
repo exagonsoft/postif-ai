@@ -3,6 +3,7 @@ import { entitlementCollections } from "./entitlement-schema";
 import { accountCollections } from "./account-schema";
 import { billingCollections } from "./billing-schema";
 import { paymentCollections } from "./payment-schema";
+import { aiCostCollections } from "./ai-cost-schema";
 import { catalogCollections } from "./catalog-schema";
 import { socialLifecycleCollections } from "./social-lifecycle-schema";
 import { workerCollections } from "./worker-schema";
@@ -575,4 +576,4 @@ export const socialCredentials = defineCollection<SocialCredentialsDocument>("so
   validator: { bsonType: "object", required: ["socialAccountId", "workspaceId", "encryptedCredentials", "verifiedAt", "expiresAt"], properties: { socialAccountId: { bsonType: ["int", "long", "double"] }, workspaceId: { bsonType: ["int", "long", "double"] }, encryptedCredentials: { bsonType: "string" }, verifiedAt: { bsonType: "date" }, expiresAt: { bsonType: ["date", "null"] } } },
 });
 
-export const collections = [users, sessions, workspaces, workspaceMembers, brands, socialAccounts, aiConfigurations, aiUsageRecords, posts, publishingJobs, campaigns, mediaAssets, agentConfigurations, agentActions, analyticsSnapshots, notifications, auditLogs, featureFlags, notificationPreferences, pushSubscriptions, notificationDeliveries, socialCredentials, ...entitlementCollections, ...accountCollections, ...billingCollections, ...paymentCollections, ...catalogCollections, ...socialLifecycleCollections, ...workerCollections, ...mediaUploadCollections, ...conversationCollections];
+export const collections = [users, sessions, workspaces, workspaceMembers, brands, socialAccounts, aiConfigurations, aiUsageRecords, posts, publishingJobs, campaigns, mediaAssets, agentConfigurations, agentActions, analyticsSnapshots, notifications, auditLogs, featureFlags, notificationPreferences, pushSubscriptions, notificationDeliveries, socialCredentials, ...entitlementCollections, ...accountCollections, ...billingCollections, ...paymentCollections, ...aiCostCollections, ...catalogCollections, ...socialLifecycleCollections, ...workerCollections, ...mediaUploadCollections, ...conversationCollections];

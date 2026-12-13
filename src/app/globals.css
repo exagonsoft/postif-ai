@@ -31,17 +31,50 @@
 }
 
 [data-theme="light"] {
-  --bg-canvas: #f8fafc;
+  --bg-canvas: #f4f6fb;
   --bg-surface: #ffffff;
   --bg-elevated: #f1f5f9;
   --bg-glass: rgba(255, 255, 255, 0.85);
-  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-subtle: rgba(15, 23, 42, 0.12);
   --border-strong: rgba(124, 58, 237, 0.35);
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #5a6a7e;
   --accent-violet: #6d28d9;
   --accent-cyan: #0891b2;
+
+  /*
+   * The interface is designed dark-first: accent text uses the pale 200-400 shades, which read well on
+   * near-black but fall to 1.2-2.7:1 contrast on white. In light mode those shades resolve to the dark
+   * end of the same hue (400 -> 700, 200/300 -> 800), so every utility (text-cyan-400, border-violet-400,
+   * gradient stops...) stays on-brand and passes WCAG AA without a light variant on each class.
+   * Greys are deliberately not remapped: text-slate-300 sits on dark bg-slate-800 chips in both themes.
+   */
+  --color-cyan-200: oklch(45% 0.085 224.283);
+  --color-cyan-300: oklch(45% 0.085 224.283);
+  --color-cyan-400: oklch(52% 0.105 223.128);
+  --color-violet-200: oklch(43.2% 0.232 292.759);
+  --color-violet-300: oklch(43.2% 0.232 292.759);
+  --color-violet-400: oklch(49.1% 0.27 292.581);
+  --color-indigo-300: oklch(39.8% 0.195 277.366);
+  --color-indigo-400: oklch(45.7% 0.24 277.023);
+  --color-amber-300: oklch(47.3% 0.137 46.201);
+  --color-amber-400: oklch(55.5% 0.163 48.998);
+  --color-emerald-300: oklch(43.2% 0.095 166.913);
+  --color-emerald-400: oklch(50.8% 0.118 165.612);
+  --color-rose-300: oklch(45.5% 0.188 13.697);
+  --color-rose-400: oklch(51.4% 0.222 16.935);
+  --color-red-300: oklch(44.4% 0.177 26.899);
+  --color-red-400: oklch(50.5% 0.213 27.518);
+}
+
+/* Light surfaces need depth from shadow, not just a hairline border, or white cards dissolve into the canvas. */
+[data-theme="light"] .surface-card {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 4px 12px -4px rgb(15 23 42 / 0.08);
+}
+
+[data-theme="light"] .glass-panel {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
 }
 
 body {

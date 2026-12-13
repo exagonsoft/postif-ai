@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthContext } from "@/lib/auth";
-import { requirePlatformAdmin, updatePlatformFlag } from "@/lib/platform-admin";
+import { markUserEmailVerified, requirePlatformAdmin, updatePlatformFlag } from "@/lib/platform-admin";
 import { createPlatformOperator } from "@/lib/operator-accounts";
 import { WorkflowError } from "@/lib/post-policy";
 
@@ -26,6 +26,11 @@ export async function POST(req: Request) {
       if (Object.keys(body).some(key => !["action", "flagId", "enabled", "expectedEnabled"].includes(key))) throw new WorkflowError("Invalid flag fields.");
       const flag = await updatePlatformFlag(context, { flagId: body.flagId, enabled: body.enabled, expectedEnabled: body.expectedEnabled });
       return NextResponse.json({ ok: true, flag });
+    }
+    if (body.action === "mark_email_verified") {
+      if (Object.keys(body).some(key => !["action", "userId"].includes(key))) throw new WorkflowError("Invalid account fields.");
+      const user = await markUserEmailVerified(context, { userId: body.userId });
+      return NextResponse.json({ ok: true, user });
     }
     throw new WorkflowError("Invalid admin action.");
   } catch (error) {

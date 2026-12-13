@@ -5,6 +5,7 @@ import { getAdminDetail, parseAdminId } from "@/lib/platform-admin";
 import { WorkflowError } from "@/lib/post-policy";
 import { getServerI18n } from "@/i18n/server";
 import { adminDate, adminLabel, adminStatus } from "../../_display";
+import { AdminVerifyEmailButton } from "@/components/AdminVerifyEmailButton";
 
 export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: { params: Promise<{ section: string }> }) {
@@ -47,6 +48,7 @@ export default async function AdminDetailPage({ params }: { params: Promise<{ se
     <dl className="surface-card grid gap-5 rounded-3xl p-6 sm:grid-cols-2">{Object.entries(detail.facts).map(([label, value]) => <div key={label}>
       <dt className="text-xs text-[var(--text-muted)]">{adminLabel(t, label)}</dt><dd className="mt-2 break-words text-sm font-semibold">{fact(label, value)}</dd>
     </div>)}</dl>
+    {(section === "customers" || section === "admins") && detail.facts["Email verified"] === "No" && <AdminVerifyEmailButton userId={parseAdminId(id)} />}
     <section className="flex flex-wrap gap-3">{detail.links.map(link => <Link key={link.href} href={link.href} className="surface-card rounded-xl px-4 py-3 text-sm text-cyan-400">{section === "customers" || section === "admins" ? link.label : adminLabel(t, link.label)}</Link>)}</section>
     {"payments" in detail && detail.payments && <section className="surface-card overflow-x-auto rounded-3xl p-6">
       <h2 className="font-bold">{t("admin.detail.ledger")}</h2>

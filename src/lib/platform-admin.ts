@@ -139,6 +139,21 @@ export async function updatePlatformFlag(actor: PlatformActor, input: { flagId: 
     return { id: updated.id, key: updated.key, enabled: updated.enabled };
   });
 }
+/** Manual fallback for when SMTP is unavailable: an operator attests that the person controls the address. */
+export async function markUserEmailVerified(actor: PlatformActor, input: { userId: unknown }) {
+  const operator = requirePlatformAdmin(actor);
+  if (typeof input.userId !== "number" || !Number.isSafeInteger(input.userId) || input.userId < 1) throw new WorkflowError("Invalid account identifier.");
+  const userId = input.userId;
+  return db.transaction(async tx => {
+    const [user] = await tx.find(users, { id: userId }, { lock: true });
+    if (!user) throw new WorkflowError("Account not found.", 404);
+    if (user.emailVerified) return { id: user.id, emailVerified: true, changed: false };
+    await tx.update(users, { id: userId }, { emailVerified: true });
+    await tx.insert(auditLogs, { workspaceId: null, actorEmail: operator.email, action: "admin.email_marked_verified",
+      resourceType: "user", resourceId: String(userId), metadata: { actorUserId: operator.id } });
+    return { id: user.id, emailVerified: true, changed: true };
+  });
+}
 export async function getAdminDetail(actor: PlatformActor, kind: DirectoryKind, id: number) {
   requirePlatformAdmin(actor);
   if (kind === "customers" || kind === "admins") {

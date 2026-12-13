@@ -2103,7 +2103,11 @@
     "email.invite.body": "{inviter} invited you to join the {workspace} workspace as {role}.",
     "email.invite.steps": "Sign in or create an account with {email}, verify your email address, then accept the invitation in Workspaces.",
     "email.invite.action": "Open POSTIF-AI",
-    "email.invite.footer": "If you weren't expecting this invitation, you can ignore this email."
+    "email.invite.footer": "If you weren't expecting this invitation, you can ignore this email.",
+    "admin.verifyEmail.action": "Mark email as verified",
+    "admin.verifyEmail.confirm": "Mark this address as verified? Do this only after confirming the person controls it.",
+    "admin.verifyEmail.done": "Email marked as verified",
+    "admin.verifyEmail.failed": "Could not update email verification"
   },
   "es": {
     "social.tiktok.draftAwaiting": "Se subió como borrador. Complétalo y publícalo en TikTok.",
@@ -4209,7 +4213,11 @@
     "email.invite.body": "{inviter} te invitó a unirte al espacio de trabajo {workspace} como {role}.",
     "email.invite.steps": "Inicia sesión o crea una cuenta con {email}, verifica tu correo y acepta la invitación en Espacios de trabajo.",
     "email.invite.action": "Abrir POSTIF-AI",
-    "email.invite.footer": "Si no esperabas esta invitación, puedes ignorar este correo."
+    "email.invite.footer": "Si no esperabas esta invitación, puedes ignorar este correo.",
+    "admin.verifyEmail.action": "Marcar correo como verificado",
+    "admin.verifyEmail.confirm": "¿Marcar esta dirección como verificada? Hazlo solo después de confirmar que la persona la controla.",
+    "admin.verifyEmail.done": "Correo marcado como verificado",
+    "admin.verifyEmail.failed": "No se pudo actualizar la verificación del correo"
   },
   "de": {
     "social.tiktok.draftAwaiting": "Als Entwurf hochgeladen. Stelle ihn in TikTok fertig und veröffentliche ihn dort.",
@@ -6315,7 +6323,11 @@
     "email.invite.body": "{inviter} hat dich eingeladen, dem Workspace {workspace} als {role} beizutreten.",
     "email.invite.steps": "Melde dich mit {email} an oder erstelle ein Konto, bestätige deine E-Mail-Adresse und nimm die Einladung unter Workspaces an.",
     "email.invite.action": "POSTIF-AI öffnen",
-    "email.invite.footer": "Wenn du diese Einladung nicht erwartet hast, kannst du diese E-Mail ignorieren."
+    "email.invite.footer": "Wenn du diese Einladung nicht erwartet hast, kannst du diese E-Mail ignorieren.",
+    "admin.verifyEmail.action": "E-Mail als bestätigt markieren",
+    "admin.verifyEmail.confirm": "Diese Adresse als bestätigt markieren? Nur tun, nachdem geprüft wurde, dass die Person sie kontrolliert.",
+    "admin.verifyEmail.done": "E-Mail als bestätigt markiert",
+    "admin.verifyEmail.failed": "E-Mail-Bestätigung konnte nicht aktualisiert werden"
   },
   "pt-BR": {
     "social.tiktok.draftAwaiting": "Enviado como rascunho. Finalize e publique no TikTok.",
@@ -8421,6 +8433,10 @@
     "email.invite.body": "{inviter} convidou você para participar do espaço de trabalho {workspace} como {role}.",
     "email.invite.steps": "Entre ou crie uma conta com {email}, verifique seu e-mail e aceite o convite em Espaços de trabalho.",
     "email.invite.action": "Abrir POSTIF-AI",
-    "email.invite.footer": "Se você não esperava este convite, pode ignorar este e-mail."
+    "email.invite.footer": "Se você não esperava este convite, pode ignorar este e-mail.",
+    "admin.verifyEmail.action": "Marcar e-mail como verificado",
+    "admin.verifyEmail.confirm": "Marcar este endereço como verificado? Faça isso só depois de confirmar que a pessoa o controla.",
+    "admin.verifyEmail.done": "E-mail marcado como verificado",
+    "admin.verifyEmail.failed": "Não foi possível atualizar a verificação do e-mail"
   }
 }

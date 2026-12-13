@@ -77,7 +77,8 @@ Resources:
       Role: !GetAtt InvokerRole.Arn
       Timeout: 40
       MemorySize: 128
-      ReservedConcurrentExecutions: 1
+      # No reserved concurrency: new AWS accounts must keep 10 unreserved executions, and overlap is already
+      # prevented by the app (the sweep is claimed in a transaction) and a 40 s timeout under a 60 s schedule.
       Environment:
         Variables:
           APP_ORIGIN: !Ref AppOrigin

@@ -55,7 +55,7 @@ try {
   await request("/api/auth", null, { action: "register", email: "short@example.test", name: "Short password", password: "short" }, 400);
   const user = await account();
   const cookie = user.cookie;
-  await request("/api/billing", cookie, { action: "change_plan", planSlug: "agency" }, 503);
+  await request("/api/billing", cookie, { action: "change_plan", planSlug: "agency", billingCycle: "monthly", catalogVersionId: 1 }, 503);
   await request("/api/billing", cookie, { action: "topup_credits", credits: 5000 }, 501);
   await request("/api/media", cookie, { action: "create", title: "Legacy placeholder" }, 410);
   await request("/api/social", cookie, { action: "connect", platform: "x" }, 400);

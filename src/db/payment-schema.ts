@@ -34,4 +34,26 @@ export const manualPaymentRequests = defineCollection<ManualPaymentRequest>("man
   defaults: () => ({ status: "pending", paymentKey: null, currency: "USD", createdAt: new Date(), updatedAt: new Date() }),
   validator: { bsonType: "object", required: ["workspaceId", "reference", "status"] },
 });
-export const paymentCollections = [paymentSettings, manualPaymentRequests];
+/** A one-time purchase of extra AI credits. Credits are granted only once the payment is verified, as a permanent lot. */
+export interface CreditPackOrder {
+  id: number; workspaceId: number; reference: string;
+  packId: string; credits: number;
+  /** USD cents the customer pays. */
+  amount: number; currency: string;
+  provider: "paypal" | "manual";
+  status: "pending" | "paid" | "withdrawn" | "reversed";
+  paypalOrderId: string | null;
+  /** Ledger key of the verified payment: "<paypal environment>:<capture id>" or "manual:<uuid>". */
+  paymentKey: string | null; externalReference: string | null;
+  requestedBy: string; reversalReason: string | null;
+  paidAt: Date | null; createdAt: Date; updatedAt: Date;
+}
+export const creditPackOrders = defineCollection<CreditPackOrder>("credit_pack_orders", {
+  primaryKey: "id", autoId: true, unique: ["id", "reference"],
+  indexes: [{ workspaceId: 1, status: 1 }, { paypalOrderId: 1 }, { paymentKey: 1 }, { status: 1, createdAt: -1 }],
+  references: [{ target: "workspaces", field: "workspaceId", onDelete: "cascade" }],
+  defaults: () => ({ status: "pending", currency: "USD", paypalOrderId: null, paymentKey: null, externalReference: null, reversalReason: null,
+    paidAt: null, createdAt: new Date(), updatedAt: new Date() }),
+  validator: { bsonType: "object", required: ["workspaceId", "reference", "packId", "credits", "amount", "provider", "status"] },
+});
+export const paymentCollections = [paymentSettings, manualPaymentRequests, creditPackOrders];

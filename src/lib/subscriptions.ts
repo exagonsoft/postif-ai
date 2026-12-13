@@ -3,6 +3,7 @@ import { workspaces } from "@/db/schema";
 import { billingSubscriptions, billingIntents, billingPayments, billingGrants, billingEvents, billingReversals, billingCreditLots, type BillingIntent, type BillingPayment } from "@/db/billing-schema";
 import { allowanceWindow, paidTransactionWindow, replacementCreditAmount } from "./billing-policy";
 import { permanentCredits } from "./ai-credit-wallet";
+import { completePayPalCreditPack, revokeCreditPackPayment } from "./credit-packs";
 import { getPurchasablePlan } from "./billing-catalog";
 import { isCurrentLedger, isManualLedger, currentLedgers, MANUAL_LEDGER } from "./payments/ledger";
 import { refreshPayPalCredentials } from "./paypal";
@@ -309,7 +310,11 @@ export async function invalidatePayPalPayment(transactionId: string, reason: str
 export async function invalidatePayment(paymentKey: string, reason: string) {
   await db.insert(billingReversals, { paymentKey, reason }, { ignoreDuplicates: true });
   const [payment] = await db.find(billingPayments, { paymentKey });
-  if (!payment) return;
+  if (!payment) {
+    // Not a subscription period: it may be a one-time credit pack. A reversal seen before its payment stays recorded above.
+    await revokeCreditPackPayment(paymentKey, reason);
+    return;
+  }
   await db.transaction(async tx => {
     const [record] = await tx.find(billingSubscriptions, { workspaceId: payment.workspaceId }, { lock: true });
     await tx.update(billingPayments, { paymentKey }, { invalidatedAt: new Date(), invalidationReason: reason });
@@ -500,6 +505,23 @@ export async function refreshSubscriptionAllowances(options: { now?: Date; limit
   }
   return { scanned: records.length, granted, expired, failed };
 }
+function creditPackOrderId(event: PayPalEvent) {
+  const resource = event.resource as { id?: unknown; custom_id?: unknown; purchase_units?: { custom_id?: unknown }[]; supplementary_data?: { related_ids?: { order_id?: unknown } } };
+  if (event.event_type === "CHECKOUT.ORDER.APPROVED") {
+    return typeof resource.id === "string" && String(resource.purchase_units?.[0]?.custom_id ?? "").startsWith("pack:") ? resource.id : null;
+  }
+  if (event.event_type === "PAYMENT.CAPTURE.COMPLETED") {
+    const orderId = resource.supplementary_data?.related_ids?.order_id;
+    return typeof orderId === "string" && String(resource.custom_id ?? "").startsWith("pack:") ? orderId : null;
+  }
+  return null;
+}
+/** A refund resource links back to the capture it refunds (rel "up"). */
+function refundedCaptureId(resource: Record<string, unknown>) {
+  const links = Array.isArray(resource.links) ? resource.links as { rel?: unknown; href?: unknown }[] : [];
+  const href = links.find(link => link.rel === "up" && typeof link.href === "string")?.href;
+  return typeof href === "string" ? /\/v2\/payments\/captures\/([A-Za-z0-9_-]{1,64})$/.exec(href)?.[1] : undefined;
+}
 export async function processBillingEvent(event: PayPalEvent, options: { lockDeadline?: number } = {}) {
   const eventKey = `${getPayPalEnvironment()}:${event.id}`;
   const lockDeadline = options.lockDeadline ?? Date.now() + 12000;
@@ -515,6 +537,19 @@ export async function processBillingEvent(event: PayPalEvent, options: { lockDea
           event.event_type === "PAYMENT.SALE.REVERSED" || resource.state === "refunded" || resource.state === "partially_refunded" ? resource.id : undefined;
         if (typeof id !== "string") throw new BillingError("PayPal reversal lacks its original transaction identifier.");
         await invalidatePayPalPayment(id, "refund_or_reversal");
+      }
+
+      // One-time credit packs (Orders v2). Approval and completion both finish the purchase if the buyer never returned.
+      const packOrderId = creditPackOrderId(event);
+      if (packOrderId) await completePayPalCreditPack(packOrderId).catch(error => {
+        // A withdrawn, foreign or mismatched order cannot be fixed by redelivery; only an unreachable PayPal is retried.
+        if (!(error instanceof BillingError) || error.status === 503) throw error;
+        console.warn("PayPal credit pack event ignored", { status: error.status, reason: error.message });
+      });
+      if (["PAYMENT.CAPTURE.REFUNDED", "PAYMENT.CAPTURE.REVERSED"].includes(event.event_type)) {
+        const captureId = event.event_type === "PAYMENT.CAPTURE.REVERSED" ? resource.id : refundedCaptureId(resource);
+        if (typeof captureId !== "string") throw new BillingError("PayPal capture reversal lacks its capture identifier.");
+        await invalidatePayPalPayment(captureId, "refund_or_reversal");
       }
 
       if (event.event_type.startsWith("CUSTOMER.DISPUTE.")) {

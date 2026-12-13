@@ -4,6 +4,7 @@ import { getAdminDirectory, getFlagRegistry, getWorkerSummary, parseAdminQuery, 
 import { getAdminCatalog, getCatalogPlans } from "@/lib/billing-catalog";
 import { getPaymentGatewayAdmin } from "@/lib/payments/settings";
 import { getManualPaymentsOverview } from "@/lib/payments/manual";
+import { getCreditPacksOverview } from "@/lib/credit-packs";
 import { PaymentGatewayAdmin } from "@/components/PaymentGatewayAdmin";
 import { PlatformAdminDirectory } from "@/components/PlatformAdminDirectory";
 import { PlatformWorkerSummary } from "@/components/PlatformWorkerSummary";
@@ -33,11 +34,11 @@ export default async function AdminSectionPage({ params, searchParams }: {
   const { section } = await params;
   if (section === "catalog") return <div className="space-y-6"><h1 className="text-3xl font-extrabold">{t("admin.sections.catalog")}</h1><BillingCatalogAdmin initialCatalog={await getAdminCatalog(actor)} /></div>;
   if (section === "payments") {
-    const [gateway, manual, plans] = await Promise.all([getPaymentGatewayAdmin(actor), getManualPaymentsOverview(actor), getCatalogPlans()]);
+    const [gateway, manual, packs, plans] = await Promise.all([getPaymentGatewayAdmin(actor), getManualPaymentsOverview(actor), getCreditPacksOverview(actor), getCatalogPlans()]);
     // Manual payments sell the locally published catalog; with another gateway active this list is only a fallback.
     const local = gateway.provider === "manual" ? plans.filter(plan => plan.slug !== "free" && plan.purchasable) : [];
     return <div className="space-y-6"><h1 className="text-3xl font-extrabold">{t("admin.sections.payments")}</h1>
-      <PaymentGatewayAdmin initial={{ gateway, manual }} plans={local.map(plan => ({ slug: plan.slug, name: plan.name }))} /></div>;
+      <PaymentGatewayAdmin initial={{ gateway, manual, packs }} plans={local.map(plan => ({ slug: plan.slug, name: plan.name }))} /></div>;
   }
   if (!isDirectory(section)) notFound();
   const result = await (async () => getAdminDirectory(actor, section, parseAdminQuery(await searchParams)))().then(data => ({ data })).catch(error => {

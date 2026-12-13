@@ -4,8 +4,9 @@ import React, { useState } from "react";
 import { useAppLanguage } from "@/i18n/provider";
 import type { PaymentGatewayAdmin as Gateway } from "@/lib/payments/settings";
 import type { ManualPaymentsOverview } from "@/lib/payments/manual";
+import type { CreditPacksOverview } from "@/lib/credit-packs";
 
-type Snapshot = { gateway: Gateway; manual: ManualPaymentsOverview };
+type Snapshot = { gateway: Gateway; manual: ManualPaymentsOverview; packs: CreditPacksOverview };
 type Provider = Gateway["provider"];
 const providers: Provider[] = ["paypal", "manual", "none"];
 const field = "elevated-card w-full rounded-xl px-3 py-2 text-sm";
@@ -23,7 +24,8 @@ export function PaymentGatewayAdmin({ initial, plans }: { initial: Snapshot; pla
   const [payPal, setPayPal] = useState({ clientId: "", secret: "", webhookId: "" });
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-  const { gateway, manual } = snapshot;
+  const { gateway, manual, packs } = snapshot;
+  const [packReferences, setPackReferences] = useState<Record<number, string>>({});
   const money = (cents: number, currency: string) => formatNumber(cents / 100, { style: "currency", currency });
   const cycle = (interval: string) => t(interval === "year" ? "common.annual" : "common.monthly");
 
@@ -105,6 +107,35 @@ export function PaymentGatewayAdmin({ initial, plans }: { initial: Snapshot; pla
             onClick={() => void send("record_payment", { requestId: request.id, externalReference: references[request.id] }, t("admin.payments.recorded", { workspace: request.workspaceName }))}>{t("admin.payments.record")}</button>
         </div>
       </article>)}
+    </section>
+
+    <section className="surface-card space-y-4 rounded-3xl p-6">
+      <h2 className="text-xl font-bold">{t("admin.payments.packsTitle", { count: formatNumber(packs.requests.length) })}</h2>
+      <p className="text-sm text-[var(--text-secondary)]">{t("admin.payments.packsHelp")}</p>
+      {!packs.requests.length && <p className="text-sm text-[var(--text-muted)]">{t("admin.payments.noRequests")}</p>}
+      {packs.requests.map(request => <article key={request.id} className="elevated-card space-y-2 rounded-2xl p-4 text-sm">
+        <p><strong>{request.workspaceName}</strong> · {t("billing.packCredits", { credits: formatNumber(request.credits) })} · <strong>{money(request.amount, request.currency)}</strong></p>
+        <p className="text-xs text-[var(--text-secondary)]">{t("admin.payments.requestMeta", { reference: request.reference, who: request.requestedBy, date: formatDate(request.createdAt) })}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input aria-label={t("admin.payments.externalReference")} placeholder={t("admin.payments.externalReference")} maxLength={120} className={`${field} max-w-xs`}
+            value={packReferences[request.id] ?? ""} onChange={event => setPackReferences(previous => ({ ...previous, [request.id]: event.target.value }))} />
+          <button type="button" className={primary} disabled={busy || !(packReferences[request.id] ?? "").trim()}
+            onClick={() => void send("record_pack_payment", { orderId: request.id, externalReference: packReferences[request.id] }, t("admin.payments.recorded", { workspace: request.workspaceName }))}>{t("admin.payments.record")}</button>
+        </div>
+      </article>)}
+      {!!packs.payments.length && <>
+        <h3 className="pt-2 text-sm font-bold">{t("admin.payments.packsHistory")}</h3>
+        {packs.payments.map(payment => <article key={payment.id} className={`elevated-card space-y-2 rounded-2xl p-4 text-sm ${payment.reversed ? "opacity-60" : ""}`}>
+          <p><strong>{payment.workspaceName}</strong> · {t("billing.packCredits", { credits: formatNumber(payment.credits) })} · <strong>{money(payment.amount, payment.currency)}</strong> · {payment.provider === "paypal" ? "PayPal" : t("admin.payments.packManual")}{payment.reversed && ` · ${t("admin.payments.voided")}`}</p>
+          <p className="text-xs text-[var(--text-secondary)]">{t("admin.payments.packMeta", { reference: payment.reference, date: payment.paidAt ? formatDate(payment.paidAt) : "—" })}</p>
+          {payment.provider === "manual" && !payment.reversed && payment.paymentKey && <div className="flex flex-wrap items-center gap-2">
+            <input aria-label={t("admin.payments.voidReason")} placeholder={t("admin.payments.voidReason")} maxLength={200} className={`${field} max-w-xs`}
+              value={voidReasons[payment.paymentKey] ?? ""} onChange={event => setVoidReasons(previous => ({ ...previous, [payment.paymentKey!]: event.target.value }))} />
+            <button type="button" className={secondary} disabled={busy || !(voidReasons[payment.paymentKey] ?? "").trim()}
+              onClick={() => void send("void_pack_payment", { paymentKey: payment.paymentKey, reason: voidReasons[payment.paymentKey!] }, t("admin.payments.voidedDone"))}>{t("admin.payments.void")}</button>
+          </div>}
+        </article>)}
+      </>}
     </section>
 
     <section className="surface-card space-y-4 rounded-3xl p-6">

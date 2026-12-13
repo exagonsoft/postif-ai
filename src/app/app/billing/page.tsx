@@ -13,6 +13,8 @@ import { getPendingManualRequest } from "@/lib/payments/manual";
 import { isManualLedger } from "@/lib/payments/ledger";
 import { getCatalogPlans } from "@/lib/billing-catalog";
 import { getServerI18n } from "@/i18n/server";
+import { CreditPacks } from "@/components/CreditPacks";
+import { CREDIT_PACKS, getPendingCreditPack, planCanBuyCredits } from "@/lib/credit-packs";
 /** Billing API errors arrive as English text; map them back to keys so the client can translate them. */
 function billingMessageKeys() {
   return Object.fromEntries(Object.entries(translations.en).filter(([key]) => key.startsWith("billing.")).map(([key, text]) => [text, key]));
@@ -24,7 +26,7 @@ export default async function BillingUsagePage() {
     if (!ctx || !ctx.workspace) {
         redirect("/login");
     }
-    const [[aiCfg], usage, [subscription], entitlements, plans, settings, manualRequest] = await Promise.all([
+    const [[aiCfg], usage, [subscription], entitlements, plans, settings, manualRequest, pendingPack] = await Promise.all([
         db.find(aiConfigurations, eq("workspaceId", ctx.workspace.id), {}),
         db.find(aiUsageRecords, eq("workspaceId", ctx.workspace.id), { limit: 15, sort: { createdAt: -1 } }),
         db.find(billingSubscriptions, { workspaceId: ctx.workspace.id }),
@@ -32,6 +34,7 @@ export default async function BillingUsagePage() {
         getCatalogPlans(),
         getPaymentSettings(),
         getPendingManualRequest(ctx.workspace.id),
+        getPendingCreditPack(ctx.workspace.id),
     ]);
     const manualLedger = isManualLedger(subscription?.environment);
     const [pendingIntent] = subscription?.pendingIntentId ? await db.find(billingIntents, { id: subscription.pendingIntentId, workspaceId: ctx.workspace.id }) : [];
@@ -63,5 +66,9 @@ export default async function BillingUsagePage() {
             executionSource: u.executionSource,
             createdAt: u.createdAt.toISOString(),
         }))}/>
+
+      <CreditPacks packs={CREDIT_PACKS} canBuy={planCanBuyCredits(entitlements.plan, entitlements.paid)} isOwner={ctx.memberRole === "owner"}
+        provider={settings.provider} billingReady={readiness.ready} creditsBalance={ctx.workspace.aiCreditsBalance} serverMessageKeys={billingMessageKeys()}
+        pending={pendingPack && { reference: pendingPack.reference, credits: pendingPack.credits, amount: pendingPack.amount, currency: pendingPack.currency, instructions: settings.manualInstructions }}/>
     </div>);
 }

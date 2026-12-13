@@ -3,14 +3,15 @@ import { getAuthContext } from "@/lib/auth";
 import { BillingError } from "@/lib/paypal";
 import { clearPayPalCredentials, getPaymentGatewayAdmin, savePaymentSettings, savePayPalCredentials } from "@/lib/payments/settings";
 import { getManualPaymentsOverview, recordManualPayment, voidManualPayment } from "@/lib/payments/manual";
+import { getCreditPacksOverview, recordCreditPackPayment, voidCreditPackPayment } from "@/lib/credit-packs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "private, no-store" };
 
 async function snapshot(actor: Awaited<ReturnType<typeof getAuthContext>>) {
-  const [gateway, manual] = await Promise.all([getPaymentGatewayAdmin(actor), getManualPaymentsOverview(actor)]);
-  return { gateway, manual };
+  const [gateway, manual, packs] = await Promise.all([getPaymentGatewayAdmin(actor), getManualPaymentsOverview(actor), getCreditPacksOverview(actor)]);
+  return { gateway, manual, packs };
 }
 function failure(error: unknown) {
   if (!(error instanceof BillingError)) console.error("Payment administration failed", { type: error instanceof Error ? error.name : "unknown" });
@@ -34,6 +35,8 @@ export async function POST(request: Request) {
     else if (body.action === "clear_paypal") await clearPayPalCredentials(actor);
     else if (body.action === "record_payment") await recordManualPayment(actor, body.input);
     else if (body.action === "void_payment") await voidManualPayment(actor, body.input);
+    else if (body.action === "record_pack_payment") await recordCreditPackPayment(actor, body.input);
+    else if (body.action === "void_pack_payment") await voidCreditPackPayment(actor, body.input);
     else throw new BillingError("Unknown payment action.", 400);
     return NextResponse.json(await snapshot(actor), { headers });
   } catch (error) { return failure(error); }

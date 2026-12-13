@@ -352,7 +352,7 @@ export function BillingClient({
                 className="rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-5 py-2.5 text-xs font-extrabold text-white shadow-lg"
               >{t("billing.saveConfig")}</button>
 
-              {mode === "managed" && <span className="self-center text-xs text-[var(--text-muted)]">{t("billing.topupsUnavailable")}</span>}
+              {mode === "managed" && <span className="self-center text-xs text-[var(--text-muted)]">{t("billing.topupsHint")}</span>}
             </div>
 
             {keyLast4 && (

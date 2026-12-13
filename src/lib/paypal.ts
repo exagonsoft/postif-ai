@@ -327,6 +327,36 @@ export async function getPayPalDispute(id: string) {
   }
   return dispute;
 }
+export interface PayPalCapture { id: string; status: string; amount?: PayPalMoney; custom_id?: string }
+export interface PayPalOrder {
+  id: string; status: string;
+  links?: { href: string; rel: string }[];
+  purchase_units?: { custom_id?: string; amount?: PayPalMoney; payments?: { captures?: PayPalCapture[] } }[];
+}
+/** One-time order (Orders v2) for a fixed USD amount; the buyer approves it on PayPal and we capture it afterwards. */
+export async function createPayPalOrder(input: { customId: string; description: string; amountCents: number; returnUrl: string; cancelUrl: string }, requestId: string) {
+  const order = await paypalRequest<PayPalOrder>("/v2/checkout/orders", { method: "POST", requestId, body: {
+    intent: "CAPTURE",
+    purchase_units: [{ custom_id: input.customId, description: input.description.slice(0, 127),
+      amount: { currency_code: "USD", value: (input.amountCents / 100).toFixed(2) } }],
+    payment_source: { paypal: { experience_context: { brand_name: "POSTIF-AI", shipping_preference: "NO_SHIPPING", user_action: "PAY_NOW",
+      return_url: input.returnUrl, cancel_url: input.cancelUrl } } },
+  } });
+  if (typeof order?.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(order.id)) throw new BillingError("PayPal returned no order identifier.", 502);
+  return { id: order.id, url: trustedPayPalUrl(order.links?.find(link => link.rel === "payer-action" || link.rel === "approve")?.href) };
+}
+export async function getPayPalOrder(id: string, deadline?: number) {
+  return paypalRequest<PayPalOrder>(`/v2/checkout/orders/${providerId(id)}`, { deadline });
+}
+/** Captures an approved order. A repeated or already completed capture is answered by reading the order again. */
+export async function capturePayPalOrder(id: string, requestId: string) {
+  try {
+    return await paypalRequest<PayPalOrder>(`/v2/checkout/orders/${providerId(id)}/capture`, { method: "POST", requestId, body: {} });
+  } catch (error) {
+    if (!(error instanceof BillingError) || error.status === 503) throw error;
+    return getPayPalOrder(id);
+  }
+}
 export function moneyCents(amount: PayPalMoney | undefined) {
   if (!amount || amount.currency_code !== "USD" || typeof amount.value !== "string" || !/^\d+(?:\.\d{1,2})?$/.test(amount.value)) return null;
   const [whole, fraction = ""] = amount.value.split(".");

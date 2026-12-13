@@ -1861,10 +1861,6 @@
   "customer.text.515": "Weighted Engagements",
   "customer.text.516": "Full Analytics & CSV Export →",
   "customer.text.517": "AI Marketing Agent",
-  "customer.text.519": "Grounded AI Recommendation",
-  "customer.text.520": "Educational posts generated",
-  "customer.text.521": "4.9% engagement",
-  "customer.text.522": "vs 2.7% for pure product announcements over the past 14 days. Increase educational breakdowns to 3x/week.",
   "customer.text.523": "Recent Agent Activity",
   "customer.text.524": "Open Agent Command Workspace →",
   "customer.text.525": "Upcoming & Pending Approvals",
@@ -2290,5 +2286,6 @@
   "onboarding.checklist.create": "Create your first post",
   "onboarding.checklist.createHelp": "Describe an idea and let AI write it in your brand's voice.",
   "onboarding.checklist.schedule": "Schedule or publish it",
-  "onboarding.checklist.scheduleHelp": "Pick a date in the calendar; POSTIF-AI publishes it for you."
+  "onboarding.checklist.scheduleHelp": "Pick a date in the calendar; POSTIF-AI publishes it for you.",
+  "customer.agentEmpty": "The agent has not proposed anything yet. Open its control center to generate your first weekly plan from your brand profile."
 }

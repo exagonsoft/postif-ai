@@ -405,19 +405,13 @@ export function OverviewInteractive({
               </span>
             </div>
 
-            <div className="elevated-card mt-4 rounded-2xl p-4">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-violet-400">
-                {t("customer.text.519")}
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-primary)]">
-                {t("customer.text.520")}{" "} <strong>{t("customer.text.521")}</strong> {t("customer.text.522")}
-              </p>
-            </div>
-
             <div className="mt-4 space-y-2.5">
               <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
                 {t("customer.text.523")}
               </div>
+              {agentActions.length === 0 && (
+                <p className="elevated-card rounded-xl p-3 text-xs text-[var(--text-secondary)]">{t("customer.agentEmpty")}</p>
+              )}
               {agentActions.slice(0, 3).map((act) => (
                 <motion.div
                   key={act.id}

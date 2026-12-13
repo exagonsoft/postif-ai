@@ -1861,10 +1861,6 @@
   "customer.text.515": "Engajamentos ponderados",
   "customer.text.516": "Análises completas e exportação CSV →",
   "customer.text.517": "Agente de marketing com IA",
-  "customer.text.519": "Recomendação de IA fundamentada",
-  "customer.text.520": "As publicações educativas geraram",
-  "customer.text.521": "4,9% de engajamento",
-  "customer.text.522": "contra 2,7% dos anúncios de produtos nos últimos 14 dias. Aumente as análises educativas para 3 por semana.",
   "customer.text.523": "Atividade recente do agente",
   "customer.text.524": "Abrir central de controle do agente →",
   "customer.text.525": "Próximas publicações e aprovações pendentes",
@@ -2290,5 +2286,6 @@
   "onboarding.checklist.create": "Crie sua primeira publicação",
   "onboarding.checklist.createHelp": "Descreva uma ideia e deixe a IA escrevê-la com a voz da sua marca.",
   "onboarding.checklist.schedule": "Agende ou publique",
-  "onboarding.checklist.scheduleHelp": "Escolha uma data no calendário; o POSTIF-AI publica por você."
+  "onboarding.checklist.scheduleHelp": "Escolha uma data no calendário; o POSTIF-AI publica por você.",
+  "customer.agentEmpty": "O agente ainda não propôs nada. Abra a central de controle dele para gerar seu primeiro plano semanal a partir do perfil da marca."
 }

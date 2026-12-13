@@ -40,6 +40,15 @@ test("AI answers that translate fixed tone and goal identifiers map back to the 
   assert.equal(closestOption("Algo distinto", BRAND_TONES), "");
 });
 
+test("customer-area copy contains no hardcoded performance statistics", () => {
+  // Figures shown to customers must come from their own data, never from fixed copy.
+  for (const [locale, messages] of Object.entries(translations)) {
+    for (const [key, value] of Object.entries(messages)) {
+      if (key.startsWith("customer.")) assert.doesNotMatch(value, /\d+(?:[.,]\d+)?\s?%/, `${locale} ${key}`);
+    }
+  }
+});
+
 test("website reader refuses private, loopback, link-local and reserved addresses", () => {
   for (const address of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
     "::1", "::", "fc00::1", "fd12::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254"]) assert.equal(isBlockedAddress(address), true, address);

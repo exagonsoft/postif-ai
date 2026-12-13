@@ -1861,10 +1861,6 @@
   "customer.text.515": "Gewichtete Interaktionen",
   "customer.text.516": "Vollständige Analysen und CSV-Export →",
   "customer.text.517": "KI-Marketingagent",
-  "customer.text.519": "Datengestützte KI-Empfehlung",
-  "customer.text.520": "Lehrreiche Beiträge erzielten",
-  "customer.text.521": "4,9 % Interaktion",
-  "customer.text.522": "gegenüber 2,7 % bei reinen Produktankündigungen in den letzten 14 Tagen. Erhöhe lehrreiche Erläuterungen auf 3 pro Woche.",
   "customer.text.523": "Letzte Agentenaktivitäten",
   "customer.text.524": "Agenten-Steuerzentrale öffnen →",
   "customer.text.525": "Anstehende Beiträge und ausstehende Freigaben",
@@ -2290,5 +2286,6 @@
   "onboarding.checklist.create": "Ersten Beitrag erstellen",
   "onboarding.checklist.createHelp": "Beschreibe eine Idee und lass die KI sie im Stil deiner Marke schreiben.",
   "onboarding.checklist.schedule": "Planen oder veröffentlichen",
-  "onboarding.checklist.scheduleHelp": "Wähle ein Datum im Kalender; POSTIF-AI veröffentlicht für dich."
+  "onboarding.checklist.scheduleHelp": "Wähle ein Datum im Kalender; POSTIF-AI veröffentlicht für dich.",
+  "customer.agentEmpty": "Der Agent hat noch nichts vorgeschlagen. Öffne sein Kontrollzentrum, um aus deinem Markenprofil deinen ersten Wochenplan zu erstellen."
 }

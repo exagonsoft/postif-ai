@@ -98,7 +98,7 @@ test("billing renders the real withdrawal action in every language without trans
     billingReady: false, billingMissing: [], isOwner: true, allowsConfigurableAiMode: false, defaultAiMode: "byok",
   };
   for (const locale of LOCALES) {
-    const html = renderToString(createElement(AppLanguageProvider, { initialLocale: locale }, createElement(BillingClient, props)));
+    const html = renderToString(createElement(AppLanguageProvider, { initialLocale: locale, initialMessages: translations[locale] }, createElement(BillingClient, props)));
     assert.ok(html.includes(translations[locale]["billing.withdraw"]), locale);
     assert.ok(html.includes(translations[locale]["billing.byokTitle"]), locale);
     assert.ok(html.includes("Saved MongoDB plan name"), locale);
@@ -145,7 +145,7 @@ test("cancelled paid plan checkout requires confirmation and submits a replaceme
     billingReady: true, billingMissing: [], isOwner: true, allowsConfigurableAiMode: false, defaultAiMode: "managed",
   };
   try {
-    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "es" }, createElement(BillingClient, props))));
+    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "es", initialMessages: translations["es"] }, createElement(BillingClient, props))));
     const text = translate("es", "billing.checkoutPlan", { name: props.plans[0].name });
     const button = [...container.querySelectorAll("button")].find(item => item.textContent === text);
     assert.ok(button && !button.disabled);
@@ -193,7 +193,7 @@ test("media deletion uses a custom confirmation and only deletes after consent",
   };
   dom.window.confirm = () => { throw new Error("Native confirmation must not be used"); };
   try {
-    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "es" }, createElement(PostMediaPicker,
+    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "es", initialMessages: translations["es"] }, createElement(PostMediaPicker,
       { selected: [17], onChange: () => {}, libraryOnly: true, canDelete: true }))));
     const deleteButton = [...container.querySelectorAll("button")].find(item => item.textContent === translate("es", "customer.text.561"));
     assert.ok(deleteButton);
@@ -227,7 +227,7 @@ test("changing language updates real React consumers, preserves drafts and URLs,
   const root = createRoot(container);
   globalThis.__i18nRefreshes = 0;
   try {
-    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(Probe))));
+    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(Probe))));
     const input = container.querySelector("input");
     input.value = "Unsaved customer draft";
     const url = dom.window.location.href;
@@ -258,7 +258,7 @@ test("changing language updates real React consumers, preserves drafts and URLs,
 });
 
 test("a persisted Portuguese selection hydrates without reverting to English or reporting mismatches", async () => {
-  const element = createElement(AppLanguageProvider, { initialLocale: "pt-BR" }, createElement(Probe));
+  const element = createElement(AppLanguageProvider, { initialLocale: "pt-BR", initialMessages: translations["pt-BR"] }, createElement(Probe));
   const html = renderToString(element);
   assert.ok(html.includes(translations["pt-BR"]["billing.title"]));
   const { container, restore } = installDom(html);

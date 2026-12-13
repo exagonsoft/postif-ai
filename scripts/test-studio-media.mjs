@@ -51,7 +51,7 @@ try {
     calls.length = 0;
     const root = createRoot(document.getElementById("root"));
     try {
-      await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
+      await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
         brands: [{ id: 3, name: "Brand", tone: "Professional", targetAudience: "", suggestedHashtags: [] }],
         defaultBrandId: 3, isTeamWorkspace: false, memberRole: "owner",
       })))));
@@ -95,7 +95,7 @@ try {
   }
   const teamRoot = createRoot(document.getElementById("root"));
   try {
-    await act(async () => teamRoot.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
+    await act(async () => teamRoot.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
       brands: [{ id: 3, name: "Brand", tone: "Professional", targetAudience: "", suggestedHashtags: [] }],
       defaultBrandId: 3, isTeamWorkspace: true, memberRole: "editor",
     })))));
@@ -105,7 +105,7 @@ try {
   currentKind = "video";
   const tiktokRoot = createRoot(document.getElementById("root"));
   try {
-    await act(async () => tiktokRoot.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
+    await act(async () => tiktokRoot.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
       brands: [{ id: 3, name: "Brand", tone: "Professional", targetAudience: "", suggestedHashtags: [] }],
       defaultBrandId: 3, isTeamWorkspace: false, memberRole: "owner",
     })))));
@@ -140,7 +140,7 @@ try {
   preflightResponse = new Promise(resolve => { resolvePreflight = resolve; });
   const root = createRoot(document.getElementById("root"));
   try {
-    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
+    await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
       brands: [{ id: 3, name: "Brand", tone: "Professional", targetAudience: "", suggestedHashtags: [] }],
       defaultBrandId: 3, isTeamWorkspace: false, memberRole: "owner",
     })))));
@@ -166,7 +166,7 @@ try {
   calls.length = 0;
   const postsRoot = createRoot(document.getElementById("root"));
   try {
-    await act(async () => postsRoot.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(ToastProvider, null, createElement(PostsManagerClient, {
+    await act(async () => postsRoot.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(PostsManagerClient, {
       isTeamWorkspace: false, memberRole: "owner", posts: [{
         id: 12, title: "Waiting draft", baseContent: "Generated copy", contentType: "Post", status: "waiting_media", platforms: ["facebook"],
         scheduledAt: null, createdByAgent: false, approvalNote: null, requiresApproval: false, media: [], variants: {}, timezone: "UTC",
@@ -182,7 +182,7 @@ try {
   } finally { await act(async () => postsRoot.unmount()); }
   const attachedRoot = createRoot(document.getElementById("root"));
   try {
-    await act(async () => attachedRoot.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(ToastProvider, null, createElement(PostsManagerClient, {
+    await act(async () => attachedRoot.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(PostsManagerClient, {
       isTeamWorkspace: true, memberRole: "editor", posts: [{
         id: 14, title: "Attached generated image", brandId: 3, baseContent: "Ready to publish", contentType: "Post", status: "pending_approval", platforms: ["facebook"],
         scheduledAt: null, createdByAgent: false, approvalNote: null, requiresApproval: true,
@@ -195,7 +195,7 @@ try {
   } finally { await act(async () => attachedRoot.unmount()); }
   const blockedPostsRoot = createRoot(document.getElementById("root"));
   try {
-    await act(async () => blockedPostsRoot.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(ToastProvider, null, createElement(PostsManagerClient, {
+    await act(async () => blockedPostsRoot.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(PostsManagerClient, {
       isTeamWorkspace: false, memberRole: "owner", focusPostId: 15, posts: [
         {
           id: 13, title: "TikTok post", brandId: 3, baseContent: "TikTok caption", contentType: "Post", status: "draft", platforms: ["tiktok"],

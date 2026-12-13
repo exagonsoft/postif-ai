@@ -1,3 +1,4 @@
+import { translations } from "@/i18n/config";
 import React from "react";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -10,6 +11,10 @@ import { getWorkspaceEntitlements } from "@/lib/entitlements";
 import { getBillingReadiness } from "@/lib/paypal";
 import { getCatalogPlans } from "@/lib/billing-catalog";
 import { getServerI18n } from "@/i18n/server";
+/** Billing API errors arrive as English text; map them back to keys so the client can translate them. */
+function billingMessageKeys() {
+  return Object.fromEntries(Object.entries(translations.en).filter(([key]) => key.startsWith("billing.")).map(([key, text]) => [text, key]));
+}
 export const dynamic = "force-dynamic";
 export default async function BillingUsagePage() {
     const { t } = await getServerI18n();
@@ -40,7 +45,7 @@ export default async function BillingUsagePage() {
       <BillingClient plans={plans} currentPlanSlug={entitlements.plan.slug} currentPlanVersionId={entitlements.plan.catalogVersionId || null} billingCycle={ctx.workspace.billingCycle} aiBillingMode={mode} creditsBalance={ctx.workspace.aiCreditsBalance} creditsAllowance={entitlements.plan.includedMonthlyCredits} keyLast4={aiCfg?.keyLast4 || null} keyValidated={aiCfg?.keyValidated ?? false} preferredModel={aiCfg?.preferredModel || "gpt-4o-mini"}
         subscription={{ status: subscription?.status || "inactive", paidThrough: subscription?.paidThrough?.toISOString() || null, cancelAtPeriodEnd: subscription?.cancelAtPeriodEnd || false, hasCustomer: Boolean(subscription?.paypalSubscriptionId), canChange: subscription?.status === "ACTIVE" && entitlements.paid, pendingPlanSlug: subscription?.pendingPlanSlug || null, pendingInterval: subscription?.pendingInterval || null, pendingEffectiveAt: subscription?.pendingEffectiveAt?.toISOString() || null, pendingReplacement: Boolean(pendingIntent?.replacementPaymentKey) }}
         billingReady={readiness.ready} billingMissing={[...readiness.missing, ...readiness.invalid]}
-        isOwner={ctx.memberRole === "owner"} allowsConfigurableAiMode={entitlements.plan.allowsConfigurableAiMode} defaultAiMode={entitlements.plan.defaultAiMode}
+        isOwner={ctx.memberRole === "owner"} allowsConfigurableAiMode={entitlements.plan.allowsConfigurableAiMode} defaultAiMode={entitlements.plan.defaultAiMode} serverMessageKeys={billingMessageKeys()}
         usageRecords={usage.map((u) => ({
             id: u.id,
             operation: u.operation,

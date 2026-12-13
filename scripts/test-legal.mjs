@@ -81,7 +81,7 @@ for (const locale of LOCALES) {
       const page = route.default();
       assert.equal(page.type, LegalDocument);
       const element = await page.type(page.props);
-      const html = renderToString(createElement(AppLanguageProvider, { initialLocale: locale }, element));
+      const html = renderToString(createElement(AppLanguageProvider, { initialLocale: locale, initialMessages: translations[locale] }, element));
       const dom = new JSDOM(html);
       try {
         assertLegalMarkup(dom.window.document, kind, locale);

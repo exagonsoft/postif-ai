@@ -43,6 +43,7 @@ registerHooks({
 
 const { AppShell } = await import("../src/components/AppShell.tsx");
 const { PlatformAdminShell } = await import("../src/components/PlatformAdminShell.tsx");
+const { translations } = await import("../src/i18n/config.ts");
 const { AppLanguageProvider } = await import("../src/i18n/provider.tsx");
 const { translate } = await import("../src/i18n/config.ts");
 
@@ -56,7 +57,7 @@ const cases = [
     props: { user: { name: "Test operator", email: "operator@example.test" } } },
 ];
 function element(scenario, locale = "en") {
-  return createElement(AppLanguageProvider, { initialLocale: locale },
+  return createElement(AppLanguageProvider, { initialLocale: locale, initialMessages: translations[locale] },
     createElement(scenario.Component, scenario.props, createElement("input", { "aria-label": "Unsaved draft", defaultValue: "Draft" })));
 }
 function installDom(html = "") {

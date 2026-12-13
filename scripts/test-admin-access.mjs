@@ -77,10 +77,11 @@ const { BillingCatalogAdmin } = await import("../src/components/BillingCatalogAd
 const { CatalogBlockControls } = await import("../src/components/CatalogBlockControls.tsx");
 const { BillingClient } = await import("../src/components/BillingClient.tsx");
 const { SUBSCRIPTION_PLANS } = await import("../src/lib/plans.ts");
+const { translations } = await import("../src/i18n/config.ts");
 const { AppLanguageProvider } = await import("../src/i18n/provider.tsx");
 const { translate } = await import("../src/i18n/config.ts");
 function renderToStaticMarkup(element) {
-  return renderMarkup(createElement(AppLanguageProvider, { initialLocale: "en" }, element));
+  return renderMarkup(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, element));
 }
 async function resolveServerElements(element) {
   if (Array.isArray(element)) return Promise.all(element.map(resolveServerElements));
@@ -109,7 +110,7 @@ for (const scenario of ["busy-then-success", "always-busy", "binding-conflict"])
     globalThis.__adminToasts = [];
     const root = createRoot(dom.window.document.getElementById("root"));
     try {
-      await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(BillingClient, {
+      await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(BillingClient, {
         plans: [], currentPlanSlug: "free", currentPlanVersionId: null, billingCycle: "monthly", aiBillingMode: "byok",
         creditsBalance: 0, creditsAllowance: 0, keyLast4: null, keyValidated: false, preferredModel: "gpt-4o-mini", usageRecords: [],
         subscription: { status: "APPROVAL_PENDING", paidThrough: null, cancelAtPeriodEnd: false, hasCustomer: true,

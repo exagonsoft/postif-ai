@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useToast } from "./ToastProvider";
 import type { PlanDefinition } from "@/lib/plans";
 import { useAppLanguage } from "@/i18n/provider";
-import { translations } from "@/i18n/config";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
   KeyRound,
@@ -45,6 +44,7 @@ export function BillingClient({
   isOwner,
   allowsConfigurableAiMode,
   defaultAiMode,
+  serverMessageKeys = {},
 }: {
   plans: PlanDefinition[];
   currentPlanSlug: string;
@@ -63,12 +63,14 @@ export function BillingClient({
   isOwner: boolean;
   allowsConfigurableAiMode: boolean;
   defaultAiMode: "managed" | "byok";
+  /** English billing API message -> translation key, built on the server (see billingMessageKeys). */
+  serverMessageKeys?: Record<string, string>;
 }) {
   const router = useRouter();
   const { toast } = useToast();
   const { t, formatDate, formatNumber } = useAppLanguage();
   const message = (value: string | undefined) => {
-    const key = Object.entries(translations.en).find(([key, text]) => key.startsWith("billing.") && text === value)?.[0];
+    const key = value ? serverMessageKeys[value] : undefined;
     return key ? t(key) : value;
   };
 

@@ -255,7 +255,7 @@ The existing implementation was inspected before editing. Reuse:
 - `src/lib/auth.ts` and `crypto.ts`: existing sessions, roles and AES-256-GCM.
 - `SocialAccountsClient.tsx` and `/app/social/page.tsx`: existing advanced manual
   and customer-owned OAuth forms, callback display and lifecycle management.
-- `src/i18n/translations.json`: four complete flat dictionaries.
+- `src/i18n/messages/*.json`: four complete flat dictionaries (formerly `src/i18n/translations.json`).
 - `runtime-config.ts`, `env_sample`, `config/amplify-env.json`,
   `prepare-amplify-env.mjs`, `audit-amplify-env.mjs`, `test-amplify-env.mjs`:
   server-only configuration, allowlisting, secret-safe serialization and audits.
@@ -545,7 +545,7 @@ independently; disabling new managed onboarding does not delete connections.
 - `src/app/api/social/oauth/[platform]/start/route.ts`,
   `callback/route.ts`, `select/route.ts`, `src/app/api/social/route.ts`
 - `src/app/app/social/page.tsx`, `src/components/SocialAccountsClient.tsx`,
-  `src/components/ManagedSocialConnect.tsx`, `src/i18n/translations.json`
+  `src/components/ManagedSocialConnect.tsx`, `src/i18n/messages/*.json`
 - `src/app/app/page.tsx`, `src/lib/platform-admin.ts`
 - `package.json`, `scripts/test-social-lifecycle.mjs`,
   `scripts/test-social-managed-ui.mjs`, `scripts/test-social-managed-mongo.mjs`,

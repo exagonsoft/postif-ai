@@ -49,7 +49,7 @@ const { translate, translations } = await import("../src/i18n/config.ts");
 const platforms = ["facebook", "instagram", "linkedin", "x", "tiktok", "pinterest", "youtube", "threads"];
 const availability = platforms.map(platform => ({ platform, status: "available", analyticsAvailable: false, organizationsAvailable: false, publicPostingAvailable: false }));
 const defaultProps = { availability, accounts: [], canManage: true };
-const wrap = (Component, props, locale = "en") => createElement(AppLanguageProvider, { initialLocale: locale }, createElement(Component, props));
+const wrap = (Component, props, locale = "en") => createElement(AppLanguageProvider, { initialLocale: locale, initialMessages: translations[locale] }, createElement(Component, props));
 const text = key => translate("en", key);
 const button = (container, key) => [...container.querySelectorAll("button")].find(item => item.textContent === text(key));
 const change = async (dom, element, value) => act(async () => {

@@ -43,7 +43,12 @@ PAYPAL_CLIENT_ID=
 PAYPAL_CLIENT_SECRET=
 PAYPAL_WEBHOOK_ID=
 
-# SMTP also enables email verification and password recovery.
+# SMTP enables email verification, password recovery, workspace invitations and email notifications.
+# Step-by-step setup (Mailpit for local dev, Amazon SES for production): docs/EMAIL_SETUP.md
+# SMTP_URL: smtps://USER:PASS@host:465 (implicit TLS) or smtp://USER:PASS@host:587 (STARTTLS required).
+#   URL-encode special characters in USER/PASS. smtp://localhost:1025 (e.g. Mailpit) is allowed without TLS for local dev.
+# MAIL_FROM: no-reply@example.com or "POSTIF-AI <no-reply@example.com>". Set both or neither.
+# Without SMTP, operators can mark an account verified in /app/admin so invitations can be accepted.
 # Configure each optional notification group completely, or leave it empty.
 SMTP_URL=
 MAIL_FROM=

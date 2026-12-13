@@ -16,6 +16,7 @@
     "test:legal": "node scripts/test-legal.mjs",
     "test:sidebars": "node scripts/test-sidebars.mjs",
     "test:billing": "node scripts/test-billing.mjs",
+    "mail:test": "node scripts/send-test-email.mjs",
     "test:conversations": "node scripts/test-conversations.mjs",
     "db:init": "node scripts/migrate.mjs",
     "admin:create": "node scripts/create-operator.mjs",

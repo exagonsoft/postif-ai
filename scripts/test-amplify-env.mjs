@@ -82,9 +82,9 @@ assert.throws(() => serializeAmplifyEnvironment({ ...env, APP_URL: "http://local
 assert.throws(() => serializeAmplifyEnvironment({ ...env, WORKER_SECRET: "too-short" }), /32 characters/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, VAPID_PUBLIC_KEY: "incomplete" }), /VAPID/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, BILLING_ENABLED: "true" }), /billing configuration/);
-assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\nMONGODB_URI=other" }), /single-line/);
+assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\nMONGODB_URI=other" }), /single-line|MAIL_FROM/);
 assert.equal(parse(serializeAmplifyEnvironment({ ...env, SMTP_URL: "   ", MAIL_FROM: "   " })).SMTP_URL, undefined);
-assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\0value" }), /single-line/);
+assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\0value" }), /single-line|MAIL_FROM/);
 
 const directory = await mkdtemp(join(tmpdir(), "postif-amplify-env-"));
 const destination = join(directory, ".env.production");

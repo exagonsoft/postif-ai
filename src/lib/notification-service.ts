@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { users, workspaceMembers, workspaces, notifications, notificationPreferences, notificationDeliveries, pushSubscriptions } from "@/db/schema";
 import { and, eq, inArray, lte } from "@/db/filters";
-import nodemailer from "nodemailer";
+import { mailReadiness, renderMail, sendMail } from "./mailer";
 import * as webpush from "web-push";
 import { deadlineSignal, hasTime, type WorkerOptions } from "./worker-budget";
 import { workerNotices } from "@/db/worker-schema";
@@ -26,7 +26,7 @@ export async function notifyWorkspace(tx: Transaction, workspaceId: number, type
     }
 }
 export function notificationReadiness() {
-    return { email: !!(process.env.SMTP_URL && process.env.MAIL_FROM && process.env.APP_URL), push: !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT && process.env.APP_URL) };
+    return { email: mailReadiness(), push: !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT && process.env.APP_URL) };
 }
 export async function deliverNotifications({ deadline = Date.now() + 20000, limit = 5 }: WorkerOptions = {}) {
     return db.withLease("notification-delivery", async () => {
@@ -73,23 +73,11 @@ export async function deliverNotifications({ deadline = Date.now() + 20000, limi
                     const [user] = await tx.find(users, eq("id", item.userId), {});
                     if (!user)
                         throw new Error("Recipient no longer exists.");
-                    const smtp = new URL(process.env.SMTP_URL!);
-                    if (!["smtp:", "smtps:"].includes(smtp.protocol))
-                        throw new Error("Invalid SMTP URL.");
                     const timeout = Math.max(1, Math.min(10000, deadline - Date.now() - 500));
-                    const transport = nodemailer.createTransport({ host: smtp.hostname, port: Number(smtp.port || (smtp.protocol === "smtps:" ? 465 : 587)), secure: smtp.protocol === "smtps:", auth: smtp.username ? { user: decodeURIComponent(smtp.username), pass: decodeURIComponent(smtp.password) } : undefined, connectionTimeout: timeout, greetingTimeout: timeout, socketTimeout: timeout });
-                    let timer: ReturnType<typeof setTimeout> | undefined;
-                    try {
-                        attempted = true;
-                        await Promise.race([
-                            transport.sendMail({ from: process.env.MAIL_FROM, to: user.email, subject: item.title, text: `${item.message}\n\n${href}`, messageId: `<postif-notification-${item.id}@${new URL(process.env.APP_URL!).hostname}>` }),
-                            new Promise<never>((_, reject) => { timer = setTimeout(() => { transport.close(); reject(new Error("Notification deadline exceeded.")); }, timeout); }),
-                        ]);
-                    }
-                    finally {
-                        if (timer) clearTimeout(timer);
-                        transport.close();
-                    }
+                    attempted = true;
+                    await sendMail({ to: user.email, subject: item.title,
+                        ...renderMail({ heading: item.title, paragraphs: [item.message], actionLabel: "Open POSTIF-AI", actionUrl: href }),
+                        messageId: `<postif-notification-${item.id}@${new URL(process.env.APP_URL!).hostname}>` }, { connection: timeout, socket: timeout });
                 }
                 else {
                     webpush.setVapidDetails(process.env.VAPID_SUBJECT!, process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);

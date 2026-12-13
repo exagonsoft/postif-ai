@@ -118,7 +118,7 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
     finally { setBusy(false); }
   }
   async function publish(plan: AdminCatalog["plans"][number], setup?: PayPalSetupSelection) {
-    if (!setup && plan.slug !== "free" && !plan.publishingVersionId && !plan.currentVersions[catalog.environment]) {
+    if (!setup && plan.slug !== "free" && catalog.environment !== "local" && !plan.publishingVersionId && !plan.currentVersions[catalog.environment]) {
       setConfiguringId(plan.id);
       return;
     }
@@ -144,7 +144,8 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
       <p className="mt-2 text-sm">{t("admin.catalog.customerBilling")} <strong>{t(catalog.billing.enabled ? "admin.enabled" : "admin.disabled")}</strong>. {t("admin.catalog.mappingCount", { linked: formatNumber(linkedPlans.length), paid: formatNumber(paidPlans.length), environment: catalog.environment })}</p>
       {!!catalog.billing.missing.length && <p className="mt-2 text-sm text-amber-400">{t("admin.catalog.missingConfig", { names: catalog.billing.missing.join(", ") })}</p>}
       {!!catalog.billing.invalid.length && <p className="mt-2 text-sm text-amber-400">{t("admin.catalog.invalidConfig", { names: catalog.billing.invalid.join(", ") })}</p>}
-      <button className="mt-3 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={busy} onClick={() => void verify()}>{t("admin.catalog.checkConnection")}</button>
+      {catalog.environment === "local" && <p className="mt-2 text-sm text-cyan-400">{t("admin.catalog.manualGateway")}</p>}
+      <button className="mt-3 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={busy || catalog.environment === "local"} onClick={() => void verify()}>{t("admin.catalog.checkConnection")}</button>
       {connection && <p role="status" className="mt-3 text-sm text-emerald-400">{t("admin.catalog.connectionVerified", { environment: connection.environment, date: formatDate(connection.checkedAt), products: formatNumber(connection.products), plans: formatNumber(connection.plans) })}</p>}
         </div>
       </details>
@@ -180,13 +181,13 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
               const versionId = visibleVersionId(plan);
               if (versionId) void readSources(versionId);
             }} />
-          {configuringId === plan.id && <details open className="mt-3 rounded-xl border border-[var(--border-subtle)] p-3">
+          {configuringId === plan.id && catalog.environment !== "local" && <details open className="mt-3 rounded-xl border border-[var(--border-subtle)] p-3">
             <summary className="cursor-pointer py-2 font-semibold">{t("admin.setup.label", { name: plan.draft.name })}</summary>
             <PayPalSetupForm key={`${plan.id}:${plan.publishingVersionId ?? "new"}:${catalog.environment}`} plan={plan} environment={catalog.environment} busy={busy}
             linkedProductId={catalog.products.find(product => product.id === plan.productId)?.paypalProductIds[catalog.environment]}
             onSubmit={setup => void publish(plan, setup)} onCancel={() => setConfiguringId(null)} />
           </details>}
-          {catalog.versions.filter(version => version.id === plan.currentVersions[catalog.environment]).map(version => <PayPalPlanNameUpdate key={version.id} version={version} environment={catalog.environment} busy={busy}
+          {catalog.versions.filter(version => version.environment !== "local" && version.id === plan.currentVersions[catalog.environment]).map(version => <PayPalPlanNameUpdate key={version.id} version={version} environment={catalog.environment} busy={busy}
             onConfirm={details => void perform({ action: "update_plan_details", versionId: version.id, revision: plan.revision, ...details, confirm: true }, t("admin.catalog.detailsSaved"), plan.id)} />)}
           <details><summary className="cursor-pointer rounded-lg py-2 text-sm font-semibold text-[var(--text-secondary)]">{t("admin.catalog.history")}</summary>{catalog.versions.filter(version => version.planId === plan.id).map(version => <details key={version.id} className="mt-3 rounded-lg border border-[var(--border-subtle)] p-3 text-xs">
             <summary className="cursor-pointer py-2 font-semibold">{t("admin.catalog.versionSummary", { id: version.id, environment: version.environment, status: adminStatus(t, version.status), monthly: formatNumber(version.definition.monthlyPrice), annual: formatNumber(version.definition.annualMonthlyPrice * 12, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), credits: formatNumber(version.definition.includedMonthlyCredits) })}</summary>
@@ -198,7 +199,7 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
             <p>{t("admin.catalog.lastVerification", { status: adminStatus(t, version.syncStatus), date: version.syncCheckedAt ? formatDate(version.syncCheckedAt) : t("admin.notRecorded") })}</p>
             {version.syncError && <p role="alert" className="text-rose-400">{version.syncError}</p>}
             <button type="button" disabled={version.status !== "published" || (version.environment !== "local" && version.environment !== catalog.environment)} onClick={() => void verify(version.id)}>{t("admin.catalog.verifyProduct")}</button>
-            {version.id !== plan.currentVersions[catalog.environment] && <PayPalPlanNameUpdate version={version} environment={catalog.environment} busy={busy}
+            {version.environment !== "local" && version.id !== plan.currentVersions[catalog.environment] && <PayPalPlanNameUpdate version={version} environment={catalog.environment} busy={busy}
               onConfirm={details => void perform({ action: "update_plan_details", versionId: version.id, revision: plan.revision, ...details, confirm: true }, t("admin.catalog.historicalSaved"), plan.id)} />}
             {verifications[version.id] && <p className="text-emerald-400">{t(verifications[version.id].status === "local_only" ? "admin.catalog.localVerified" : "admin.catalog.paypalVerified")} {t("admin.catalog.checkedAt", { date: formatDate(verifications[version.id].checkedAt) })}</p>}
             </div>

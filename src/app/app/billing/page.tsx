@@ -8,7 +8,9 @@ import { getAuthContext } from "@/lib/auth";
 import { BillingClient } from "@/components/BillingClient";
 import { billingSubscriptions, billingIntents } from "@/db/billing-schema";
 import { getWorkspaceEntitlements } from "@/lib/entitlements";
-import { getBillingReadiness } from "@/lib/paypal";
+import { getCheckoutReadiness, getPaymentSettings } from "@/lib/payments/settings";
+import { getPendingManualRequest } from "@/lib/payments/manual";
+import { isManualLedger } from "@/lib/payments/ledger";
 import { getCatalogPlans } from "@/lib/billing-catalog";
 import { getServerI18n } from "@/i18n/server";
 /** Billing API errors arrive as English text; map them back to keys so the client can translate them. */
@@ -22,15 +24,18 @@ export default async function BillingUsagePage() {
     if (!ctx || !ctx.workspace) {
         redirect("/login");
     }
-    const [[aiCfg], usage, [subscription], entitlements, plans] = await Promise.all([
+    const [[aiCfg], usage, [subscription], entitlements, plans, settings, manualRequest] = await Promise.all([
         db.find(aiConfigurations, eq("workspaceId", ctx.workspace.id), {}),
         db.find(aiUsageRecords, eq("workspaceId", ctx.workspace.id), { limit: 15, sort: { createdAt: -1 } }),
         db.find(billingSubscriptions, { workspaceId: ctx.workspace.id }),
         getWorkspaceEntitlements(ctx.workspace.id),
         getCatalogPlans(),
+        getPaymentSettings(),
+        getPendingManualRequest(ctx.workspace.id),
     ]);
+    const manualLedger = isManualLedger(subscription?.environment);
     const [pendingIntent] = subscription?.pendingIntentId ? await db.find(billingIntents, { id: subscription.pendingIntentId, workspaceId: ctx.workspace.id }) : [];
-    const readiness = getBillingReadiness();
+    const readiness = await getCheckoutReadiness(settings);
     const mode = entitlements.plan.allowsConfigurableAiMode ? ctx.workspace.aiBillingMode : entitlements.plan.defaultAiMode;
     return (<div className="space-y-6">
       <div>
@@ -43,8 +48,10 @@ export default async function BillingUsagePage() {
       </div>
 
       <BillingClient plans={plans} currentPlanSlug={entitlements.plan.slug} currentPlanVersionId={entitlements.plan.catalogVersionId || null} billingCycle={ctx.workspace.billingCycle} aiBillingMode={mode} creditsBalance={ctx.workspace.aiCreditsBalance} creditsAllowance={entitlements.plan.includedMonthlyCredits} keyLast4={aiCfg?.keyLast4 || null} keyValidated={aiCfg?.keyValidated ?? false} preferredModel={aiCfg?.preferredModel || "gpt-4o-mini"}
-        subscription={{ status: subscription?.status || "inactive", paidThrough: subscription?.paidThrough?.toISOString() || null, cancelAtPeriodEnd: subscription?.cancelAtPeriodEnd || false, hasCustomer: Boolean(subscription?.paypalSubscriptionId), canChange: subscription?.status === "ACTIVE" && entitlements.paid, pendingPlanSlug: subscription?.pendingPlanSlug || null, pendingInterval: subscription?.pendingInterval || null, pendingEffectiveAt: subscription?.pendingEffectiveAt?.toISOString() || null, pendingReplacement: Boolean(pendingIntent?.replacementPaymentKey) }}
+        subscription={{ status: subscription?.status || "inactive", paidThrough: subscription?.paidThrough?.toISOString() || null, cancelAtPeriodEnd: subscription?.cancelAtPeriodEnd || false, hasCustomer: Boolean(subscription?.paypalSubscriptionId) && !manualLedger, canChange: subscription?.status === "ACTIVE" && entitlements.paid && !manualLedger, pendingPlanSlug: subscription?.pendingPlanSlug || null, pendingInterval: subscription?.pendingInterval || null, pendingEffectiveAt: subscription?.pendingEffectiveAt?.toISOString() || null, pendingReplacement: Boolean(pendingIntent?.replacementPaymentKey) }}
         billingReady={readiness.ready} billingMissing={[...readiness.missing, ...readiness.invalid]}
+        paymentProvider={settings.provider} manualLedger={manualLedger}
+        manualRequest={manualRequest && { reference: manualRequest.reference, planName: manualRequest.planSnapshot.name, interval: manualRequest.interval, amount: manualRequest.amount, currency: manualRequest.currency, instructions: settings.manualInstructions }}
         isOwner={ctx.memberRole === "owner"} allowsConfigurableAiMode={entitlements.plan.allowsConfigurableAiMode} defaultAiMode={entitlements.plan.defaultAiMode} serverMessageKeys={billingMessageKeys()}
         usageRecords={usage.map((u) => ({
             id: u.id,

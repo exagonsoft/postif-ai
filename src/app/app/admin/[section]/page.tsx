@@ -1,7 +1,10 @@
 import { notFound, redirect } from "next/navigation";
 import { getAuthContext } from "@/lib/auth";
 import { getAdminDirectory, getFlagRegistry, getWorkerSummary, parseAdminQuery, type DirectoryKind } from "@/lib/platform-admin";
-import { getAdminCatalog } from "@/lib/billing-catalog";
+import { getAdminCatalog, getCatalogPlans } from "@/lib/billing-catalog";
+import { getPaymentGatewayAdmin } from "@/lib/payments/settings";
+import { getManualPaymentsOverview } from "@/lib/payments/manual";
+import { PaymentGatewayAdmin } from "@/components/PaymentGatewayAdmin";
 import { PlatformAdminDirectory } from "@/components/PlatformAdminDirectory";
 import { PlatformWorkerSummary } from "@/components/PlatformWorkerSummary";
 import { PlatformAdministratorsClient } from "@/components/PlatformAdministratorsClient";
@@ -19,7 +22,7 @@ function isDirectory(section: string): section is DirectoryKind { return Object.
 export async function generateMetadata({ params }: { params: Promise<{ section: string }> }) {
   const { t } = await getServerI18n();
   const { section } = await params;
-  return { title: t(section === "catalog" ? "admin.sections.catalog" : isDirectory(section) ? sections[section] : "admin.overview.title") };
+  return { title: t(section === "catalog" ? "admin.sections.catalog" : section === "payments" ? "admin.sections.payments" : isDirectory(section) ? sections[section] : "admin.overview.title") };
 }
 export default async function AdminSectionPage({ params, searchParams }: {
   params: Promise<{ section: string }>; searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -29,6 +32,13 @@ export default async function AdminSectionPage({ params, searchParams }: {
   if (actor?.user.systemRole !== "operator") redirect("/app");
   const { section } = await params;
   if (section === "catalog") return <div className="space-y-6"><h1 className="text-3xl font-extrabold">{t("admin.sections.catalog")}</h1><BillingCatalogAdmin initialCatalog={await getAdminCatalog(actor)} /></div>;
+  if (section === "payments") {
+    const [gateway, manual, plans] = await Promise.all([getPaymentGatewayAdmin(actor), getManualPaymentsOverview(actor), getCatalogPlans()]);
+    // Manual payments sell the locally published catalog; with another gateway active this list is only a fallback.
+    const local = gateway.provider === "manual" ? plans.filter(plan => plan.slug !== "free" && plan.purchasable) : [];
+    return <div className="space-y-6"><h1 className="text-3xl font-extrabold">{t("admin.sections.payments")}</h1>
+      <PaymentGatewayAdmin initial={{ gateway, manual }} plans={local.map(plan => ({ slug: plan.slug, name: plan.name }))} /></div>;
+  }
   if (!isDirectory(section)) notFound();
   const result = await (async () => getAdminDirectory(actor, section, parseAdminQuery(await searchParams)))().then(data => ({ data })).catch(error => {
     if (!(error instanceof WorkflowError)) throw error;

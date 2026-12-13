@@ -23,14 +23,16 @@ const secondaryButton = "inline-flex min-h-10 items-center justify-center gap-2 
 export function CatalogPlanCard({ plan, product, currentVersion, environment, busy, publishing, onPublish, onEdit, onArchive, onConfigure, children }: Props) {
   const { t, formatNumber } = useAppLanguage();
   const free = plan.slug === "free";
-  const environmentName = t(environment === "live" ? "admin.environment.live" : "admin.environment.sandbox");
+  const environmentName = t(environment === "live" ? "admin.environment.live" : environment === "local" ? "admin.environment.local" : "admin.environment.sandbox");
+  // With manual payments active, paid plans publish locally just like Free: no PayPal step is involved.
+  const local = free || environment === "local";
   const changed = !currentVersion || currentVersion.draftRevision !== plan.revision || currentVersion.productRevision !== product?.revision;
   const blocked = plan.archived ? t("admin.card.restoreFirst")
     : plan.detailsUpdatingVersionId ? t("admin.card.retryDetailsFirst")
     : !product || product.archived ? t("admin.card.productFirst")
     : product.publishingVersionId && product.publishingVersionId !== plan.publishingVersionId ? t("admin.card.finishFirst")
     : "";
-  const action = free ? t("admin.card.publishLocal")
+  const action = local && (free || changed || !!plan.publishingVersionId) ? t("admin.card.publishLocal") : local ? t("admin.card.verifyLocal")
     : t(plan.publishingVersionId ? "admin.card.retry" : !currentVersion ? "admin.card.setup" : changed ? "admin.card.publishRevision" : "admin.card.verify", { environment: environmentName });
   const status = t(plan.archived ? "admin.card.archived" : free ? "admin.card.localOnly"
     : plan.detailsUpdatingVersionId ? "admin.card.detailsPending"
@@ -60,7 +62,7 @@ export function CatalogPlanCard({ plan, product, currentVersion, environment, bu
           <button type="button" className={secondaryButton} disabled={busy || !!plan.publishingVersionId || !!plan.detailsUpdatingVersionId || free} onClick={onArchive} aria-label={t(plan.archived ? "admin.card.restoreLabel" : "admin.card.archiveLabel", { name: plan.draft.name })}>
             {plan.archived ? <RotateCcw size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}{t(plan.archived ? "admin.restore" : "admin.archive")}
           </button>
-          {!free && onConfigure && <button type="button" className={secondaryButton} disabled={busy || !!blocked} onClick={onConfigure}>{t("admin.card.useExisting")}</button>}
+          {!local && onConfigure && <button type="button" className={secondaryButton} disabled={busy || !!blocked} onClick={onConfigure}>{t("admin.card.useExisting")}</button>}
         </div>
       </div>
       <div className="w-full space-y-2 lg:max-w-sm">

@@ -15,6 +15,8 @@ import {
   CreditCard,
 } from "lucide-react";
 
+interface ManualRequest { reference: string; planName: string; interval: string; amount: number; currency: string; instructions: string }
+
 interface UsageRow {
   id: number;
   operation: string;
@@ -45,6 +47,9 @@ export function BillingClient({
   allowsConfigurableAiMode,
   defaultAiMode,
   serverMessageKeys = {},
+  paymentProvider = "paypal",
+  manualLedger = false,
+  manualRequest = null,
 }: {
   plans: PlanDefinition[];
   currentPlanSlug: string;
@@ -65,6 +70,11 @@ export function BillingClient({
   defaultAiMode: "managed" | "byok";
   /** English billing API message -> translation key, built on the server (see billingMessageKeys). */
   serverMessageKeys?: Record<string, string>;
+  /** The gateway new purchases go through; existing subscribers keep the one they paid with. */
+  paymentProvider?: "paypal" | "manual" | "none";
+  /** The workspace's current access was paid manually. */
+  manualLedger?: boolean;
+  manualRequest?: ManualRequest | null;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -90,6 +100,10 @@ export function BillingClient({
   const hasApprovedSubscription = subscription.hasCustomer && !["inactive", "APPROVAL_PENDING"].includes(subscription.status);
   const cancelledPaid = subscription.status === "CANCELLED" && subscription.hasCustomer && !!subscription.paidThrough && new Date(subscription.paidThrough) > new Date();
   const canReplacePaid = cancelledPaid;
+  const [manualPayment, setManualPayment] = useState<ManualRequest | null>(manualRequest);
+  const paidNow = !!subscription.paidThrough && new Date(subscription.paidThrough) > new Date();
+  // Manual payments can always be requested once nothing else is paid, and a manual subscriber can pay ahead.
+  const manualCheckout = paymentProvider === "manual" && (manualLedger || !paidNow);
 
   const handleSaveAIConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,7 +153,7 @@ export function BillingClient({
 
   const handlePlanSwitch = async (plan: Pick<PlanDefinition, "slug" | "catalogVersionId">) => {
     const replacePaid = plan.slug !== "free" && canReplacePaid;
-    const isLocalChange = plan.slug === "free" || subscription.canChange;
+    const isLocalChange = plan.slug === "free" || (subscription.canChange && paymentProvider === "paypal");
     setRedirecting(true);
     try {
     const res = await fetch(isLocalChange ? "/api/billing" : "/api/billing/checkout", {
@@ -158,9 +172,14 @@ export function BillingClient({
       toast(t("billing.switchBlocked"), data.error || t("billing.ownerRequired"), "error");
       return;
     }
-    if (typeof data.url === "string") {
+    if (data.manual && typeof data.manual.reference === "string") {
+      setManualPayment(data.manual);
+      toast(t("billing.manualRequested"), t("billing.manualRequestedHelp", { reference: data.manual.reference }));
+      router.refresh();
+    } else if (typeof data.url === "string") {
       window.location.assign(data.url);
     } else if (isLocalChange) {
+      if (plan.slug === "free") setManualPayment(null);
       toast(t("billing.changeSaved"), message(data.message));
       router.refresh();
     } else {
@@ -212,7 +231,7 @@ export function BillingClient({
         }} />
       <div className="surface-card rounded-3xl p-6 text-sm">
         <p>{t("billing.currentAccess")} <strong>{currentPlanSlug === "free" ? t("billing.free") : currentPlanSlug.replaceAll("_", " ")}</strong>{currentPlanSlug === "free" && t("billing.freeActive")}</p>
-        <p>{t("billing.paypalStatus")} <strong>{subscription.status}</strong></p>
+        <p>{t(manualLedger ? "billing.manualStatus" : "billing.paypalStatus")} <strong>{subscription.status}</strong></p>
         <p>{subscription.paidThrough ? t("billing.paidThrough", { date: formatDate(subscription.paidThrough) }) : t("billing.noPaidPeriod")} {subscription.cancelAtPeriodEnd ? t("billing.cancellationScheduled") : ""}</p>
         {subscription.pendingPlanSlug && <div className="mt-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 p-4">
           <p className="text-cyan-300">{subscription.canChange ? t("billing.pendingChange") : t("billing.pendingCheckout")}: {subscription.pendingPlanSlug.replaceAll("_", " ")} {subscription.pendingInterval === "year" ? t("common.annual") : subscription.pendingInterval === "month" ? t("common.monthly") : ""}{subscription.pendingEffectiveAt ? t("billing.from", { date: formatDate(subscription.pendingEffectiveAt) }) : ""}.</p>
@@ -229,6 +248,15 @@ export function BillingClient({
         {subscription.pendingPlanSlug && <button type="button" disabled={!isOwner || redirecting} onClick={refreshSubscription} className="ml-2 mt-3 rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.refresh")}</button>}
         {!isOwner && <p className="mt-2 text-xs">{t("billing.onlyOwner")}</p>}
       </div>
+      {manualPayment && <section aria-label={t("billing.manualTitle")} className="surface-card rounded-3xl border border-cyan-400/30 p-6 text-sm">
+        <h2 className="text-lg font-extrabold">{t("billing.manualTitle")}</h2>
+        <p className="mt-2">{t("billing.manualSummary", { plan: manualPayment.planName, cycle: t(manualPayment.interval === "year" ? "common.annual" : "common.monthly"),
+          amount: formatNumber(manualPayment.amount / 100, { style: "currency", currency: manualPayment.currency }) })}</p>
+        <p className="mt-2">{t("billing.manualReference")} <strong className="font-mono text-cyan-400">{manualPayment.reference}</strong></p>
+        <p className="mt-4 whitespace-pre-wrap rounded-xl bg-[var(--bg-elevated)] p-4 text-[var(--text-secondary)]">{manualPayment.instructions}</p>
+        <p className="mt-3 text-xs text-[var(--text-secondary)]">{t("billing.manualActivation")}</p>
+        <button type="button" disabled={!isOwner || redirecting} onClick={() => handlePlanSwitch({ slug: "free" })} className="mt-3 rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.manualWithdraw")}</button>
+      </section>}
       {/* Dimension 1: AI Consumption Model (BYOK vs Managed AI) */}
       <div className="surface-card rounded-3xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -398,7 +426,7 @@ export function BillingClient({
                 </ul>
                 <button
                   type="button"
-                  disabled={(isCurrent && !canWithdrawFromCard && !canReplacePaid) || !isOwner || redirecting || (plan.slug !== "free" && (!billingReady || !plan.purchasable || (!!subscription.paidThrough && new Date(subscription.paidThrough) > new Date() && !subscription.canChange && !canReplacePaid)))}
+                  disabled={(isCurrent && !canWithdrawFromCard && !canReplacePaid && !(manualCheckout && plan.slug !== "free")) || !isOwner || redirecting || (plan.slug !== "free" && (!billingReady || !plan.purchasable || (paidNow && !manualCheckout && !subscription.canChange && !canReplacePaid)))}
                   onClick={() => plan.slug !== "free" && canReplacePaid ? setPendingReplacement(plan) : void handlePlanSwitch(plan)}
                   className={`mt-5 w-full rounded-xl py-2 text-xs font-bold ${
                     isCurrent
@@ -406,7 +434,7 @@ export function BillingClient({
                       : "bg-violet-600 text-white hover:bg-violet-500"
                   }`}
                 >
-                  {canWithdrawFromCard ? t("billing.withdraw") : isCurrent && !canReplacePaid ? t("billing.currentPlan") : plan.slug === "free" ? t("billing.stopRenewals") : !plan.purchasable ? t("billing.notPublished") : subscription.canChange ? t("billing.changePlan", { name: plan.name, cycle: t(cycle === "annual" ? "common.annual" : "common.monthly") }) : t("billing.checkoutPlan", { name: plan.name })}
+                  {canWithdrawFromCard ? t("billing.withdraw") : manualCheckout && plan.slug !== "free" && plan.purchasable ? t(isCurrent ? "billing.manualRenew" : "billing.manualRequest", { name: plan.name }) : isCurrent && !canReplacePaid ? t("billing.currentPlan") : plan.slug === "free" ? t("billing.stopRenewals") : !plan.purchasable ? t("billing.notPublished") : subscription.canChange ? t("billing.changePlan", { name: plan.name, cycle: t(cycle === "annual" ? "common.annual" : "common.monthly") }) : t("billing.checkoutPlan", { name: plan.name })}
                 </button>
               </div>
             );

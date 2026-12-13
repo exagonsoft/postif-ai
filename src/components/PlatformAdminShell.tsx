@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
-import { Activity, Building2, CreditCard, LayoutDashboard, LogOut, Moon, Package, ScrollText, ShieldCheck, Sun, Users, type LucideIcon } from "lucide-react";
+import { Activity, Building2, CreditCard, LayoutDashboard, LogOut, Moon, Package, ScrollText, ShieldCheck, Sun, Users, Wallet, type LucideIcon } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { useTheme } from "./ThemeProvider";
 import { useToast } from "./ToastProvider";
@@ -18,6 +18,7 @@ const NAV_ICONS = {
   "/app/admin/workspaces": Building2,
   "/app/admin/subscriptions": CreditCard,
   "/app/admin/catalog": Package,
+  "/app/admin/payments": Wallet,
   "/app/admin/operations": Activity,
   "/app/admin/audit": ScrollText,
   "/app/admin/admins": ShieldCheck,

@@ -6,6 +6,8 @@ import { encryptSecret, decryptSecret } from "@/lib/crypto";
 import { getWorkspaceEntitlements } from "@/lib/entitlements";
 import { BillingBusyError, BillingError } from "@/lib/paypal";
 import { changeBillingSubscription, confirmBillingCheckout } from "@/lib/subscriptions";
+import { getActivePaymentProvider } from "@/lib/payments/settings";
+import { requestManualPayment, withdrawManualRequests } from "@/lib/payments/manual";
 
 export async function POST(req: Request) {
   let action = "parse_request";
@@ -25,7 +27,14 @@ export async function POST(req: Request) {
       if (ctx.memberRole !== "owner") return NextResponse.json({ error: "Only the workspace owner can change subscriptions." }, { status: 403 });
       if (typeof body.planSlug !== "string" || (body.planSlug !== "free" && !["monthly", "annual"].includes(body.billingCycle))) return NextResponse.json({ error: "Choose a catalog plan and billing cycle." }, { status: 400 });
       if (body.planSlug !== "free" && !Number.isSafeInteger(body.catalogVersionId)) throw new BillingError("Refresh the published catalog before changing plans.", 400);
-      return NextResponse.json({ ok: true, ...await changeBillingSubscription(workspaceId, body.planSlug, body.billingCycle === "annual" ? "year" : "month", body.catalogVersionId) });
+      const interval = body.billingCycle === "annual" ? "year" : "month";
+      if (body.planSlug === "free") {
+        const withdrew = await withdrawManualRequests(workspaceId);
+        const result = await changeBillingSubscription(workspaceId, "free", interval);
+        return NextResponse.json({ ok: true, ...(withdrew ? { message: "Pending manual payment request withdrawn. No payment is due." } : result) });
+      }
+      if (await getActivePaymentProvider() === "manual") return NextResponse.json({ ok: true, ...await requestManualPayment(workspaceId, ctx.user.email, body.planSlug, interval, body.catalogVersionId) });
+      return NextResponse.json({ ok: true, ...await changeBillingSubscription(workspaceId, body.planSlug, interval, body.catalogVersionId) });
     }
     if (body.action === "revoke_byok") {
       await db.update(aiConfigurations, { workspaceId }, { encryptedApiKey: null, keyLast4: null, keyValidated: false, updatedAt: new Date() });

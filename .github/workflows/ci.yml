@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 22  # Same major as amplify.yml: Amplify runs SSR on the build's Node major.
           cache: npm
       - name: Cache MongoDB test binaries
         uses: actions/cache@v4

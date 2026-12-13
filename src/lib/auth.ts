@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { db } from "@/db";
 import { users, sessions, workspaces, workspaceMembers, brands, } from "@/db/schema";
@@ -5,7 +6,7 @@ import { eq, gt, and } from "@/db/filters";
 import { hashToken } from "./crypto";
 import { getWorkspaceEntitlements } from "./entitlements";
 export const SESSION_COOKIE_NAME = "postifai_session";
-export async function getAuthContext() {
+async function loadAuthContext() {
     const cookieStore = await cookies();
     const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     let currentUser = null;
@@ -52,3 +53,9 @@ export async function getAuthContext() {
         memberRole: selectedWorkspace.ownerId === currentUser.id ? "owner" : entitlement.features.team && membership && ["admin", "editor", "approver", "viewer"].includes(membership.role) ? membership.role : "viewer",
     };
 }
+/**
+ * Resolves the signed-in user, active workspace, brand and role. Memoized per request during server
+ * rendering, so a layout, its page and generateMetadata share one set of database queries.
+ * Outside a render (route handlers) React cache does not memoize, so mutations never see stale data.
+ */
+export const getAuthContext = cache(loadAuthContext);

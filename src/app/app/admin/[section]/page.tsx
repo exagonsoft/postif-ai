@@ -13,6 +13,8 @@ import { PlatformAdministratorsClient } from "@/components/PlatformAdministrator
 import { BillingCatalogAdmin } from "@/components/BillingCatalogAdmin";
 import { AdminConsoleClient } from "@/components/AdminConsoleClient";
 import { AiCostsAdmin } from "@/components/AiCostsAdmin";
+import { AdminPostMetrics } from "@/components/AdminPostMetrics";
+import { getPlatformPostMetrics } from "@/lib/platform-post-metrics";
 import { AdminPageHeader } from "@/components/AdminPageHeader";
 import { WorkflowError } from "@/lib/post-policy";
 import { getServerI18n } from "@/i18n/server";
@@ -23,7 +25,7 @@ const sections: Record<DirectoryKind, string> = {
   operations: "admin.sections.operations", audit: "admin.sections.audit", admins: "admin.sections.admins",
 };
 /** Pages that are not directories. */
-const pages = { catalog: "admin.sections.catalog", payments: "admin.sections.payments", "ai-costs": "admin.sections.aiCosts" } as const;
+const pages = { catalog: "admin.sections.catalog", payments: "admin.sections.payments", "ai-costs": "admin.sections.aiCosts", metrics: "admin.sections.metrics" } as const;
 function isDirectory(section: string): section is DirectoryKind { return Object.hasOwn(sections, section); }
 function titleKey(section: string) {
   return Object.hasOwn(pages, section) ? pages[section as keyof typeof pages] : isDirectory(section) ? sections[section] : "admin.overview.title";
@@ -42,6 +44,7 @@ export default async function AdminSectionPage({ params, searchParams }: {
   const { section } = await params;
   const header = <AdminPageHeader title={t(titleKey(section))} description={t(`admin.descriptions.${section}`)} />;
   if (section === "catalog") return <div className="space-y-6">{header}<BillingCatalogAdmin initialCatalog={await getAdminCatalog(actor)} /></div>;
+  if (section === "metrics") return <div className="space-y-6">{header}<AdminPostMetrics data={await getPlatformPostMetrics(actor)} /></div>;
   if (section === "ai-costs") return <div className="space-y-6">{header}<AiCostsAdmin initial={await getAiCostReport(actor)} /></div>;
   if (section === "payments") {
     const [gateway, manual, packs, plans] = await Promise.all([getPaymentGatewayAdmin(actor), getManualPaymentsOverview(actor), getCreditPacksOverview(actor), getCatalogPlans()]);

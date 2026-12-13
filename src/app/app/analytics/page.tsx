@@ -9,6 +9,9 @@ import { socialEngagementSnapshots, socialLifecycleStatuses } from "@/db/social-
 import { getWorkspaceEntitlements } from "@/lib/entitlements";
 import { ProviderAnalyticsSync } from "@/components/ProviderAnalyticsSync";
 import { SOCIAL_LIFECYCLE_CAPABILITIES } from "@/lib/social-capabilities";
+import { postMetrics } from "@/db/post-metrics-schema";
+import Link from "next/link";
+import { CircleHelp } from "lucide-react";
 export const dynamic = "force-dynamic";
 export default async function AnalyticsPage() {
   const { t } = await getServerI18n();
@@ -18,6 +21,7 @@ export default async function AnalyticsPage() {
         redirect("/login");
     }
     const workspaceId = ctx.workspace.id;
+    const renderedAt = new Date();
     const monthStart = new Date();
     monthStart.setUTCDate(1);
     monthStart.setUTCHours(0, 0, 0, 0);
@@ -43,6 +47,11 @@ export default async function AnalyticsPage() {
       ]),
     ]);
     const { features } = await getWorkspaceEntitlements(workspaceId);
+    // Post metrics of the last 90 days; the client filters the range.
+    const measured = await db.find(postMetrics, { workspaceId, publishedAt: { $gte: new Date(renderedAt.getTime() - 90 * 86400000) } }, { sort: { publishedAt: -1 }, limit: 1000 });
+    const measuredPosts = await db.find(posts, { workspaceId, id: { $in: [...new Set(measured.map(row => row.postId))] } }, { projection: { id: 1, title: 1 } });
+    const titles = new Map(measuredPosts.map(post => [post.id, post.title]));
+    const accountNames = new Map(channels.map(channel => [channel.id, channel.accountName]));
     const connectedChannels = channels.filter(channel =>
       channel.status === "connected" && ["customer_credentials", "managed_oauth"].includes(channel.integrationMode));
     const publishedThisMonth = monthly?.posts ?? 0;
@@ -65,22 +74,19 @@ export default async function AnalyticsPage() {
         };
       });
     return (<div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-          {t("customer.text.25")}
-        </h1>
-        <p className="mt-1 text-xs text-[var(--text-secondary)] sm:text-sm">
-          {t("customer.text.26")}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+            {t("customer.text.25")}
+          </h1>
+          <p className="mt-1 text-xs text-[var(--text-secondary)] sm:text-sm">
+            {t("customer.text.26")}
+          </p>
+        </div>
+        <Link href="/app/help#analytics" className="inline-flex items-center gap-1.5 text-sm font-semibold text-cyan-400 hover:underline">
+          <CircleHelp className="h-4 w-4" aria-hidden="true" />{t("customer.analytics.howToRead")}
+        </Link>
       </div>
-      <section className="surface-card space-y-4 rounded-3xl p-6">
-        <h2 className="font-bold">{t("customer.text.27")}</h2>
-        <p className="text-xs">{t("customer.text.28")}</p>
-        {features.advancedAnalytics && ["owner", "admin"].includes(ctx.memberRole) && <ProviderAnalyticsSync />}
-        {!features.advancedAnalytics && <p className="text-xs">{t("customer.text.29")}</p>}
-        {!connectedChannels.length && <p className="text-sm">{t("customer.text.30")}</p>}
-        <details className="text-xs"><summary>{t("customer.text.35")}</summary>{Object.keys(SOCIAL_LIFECYCLE_CAPABILITIES).map(platform => <p key={platform} className="mt-2"><strong>{platform}:</strong> {t(`customer.provider.${platform}.analytics`)}</p>)}</details>
-      </section>
 
       <AnalyticsClient advanced={features.advancedAnalytics}
         channels={connectedChannels.map(channel => ({
@@ -106,6 +112,14 @@ export default async function AnalyticsPage() {
           analyticsMessage: status.analyticsMessage,
         }))}
         publications={publicationRows}
+        now={renderedAt.getTime()}
+        postMetrics={measured.map(row => ({
+          id: row.id, postId: row.postId, title: titles.get(row.postId) ?? "",
+          platform: row.platform, accountName: row.socialAccountId ? accountNames.get(row.socialAccountId) ?? "" : "",
+          publishedAt: row.publishedAt.toISOString(), status: row.status, reason: row.reason,
+          nextCheckAt: row.nextCheckAt?.toISOString() ?? null, metrics: row.metrics,
+          history: row.history.map(reading => ({ hours: reading.hours, metrics: reading.metrics })),
+        }))}
         publicationStats={{
           completed: completedCount,
           failed: failedCount,
@@ -126,5 +140,13 @@ export default async function AnalyticsPage() {
             postType: s.postType,
             isSampleData: s.isSampleData,
         }))} />
+      <section className="surface-card space-y-4 rounded-3xl p-6">
+        <h2 className="font-bold">{t("customer.text.27")}</h2>
+        <p className="text-xs">{t("customer.text.28")}</p>
+        {features.advancedAnalytics && ["owner", "admin"].includes(ctx.memberRole) && <ProviderAnalyticsSync />}
+        {!features.advancedAnalytics && <p className="text-xs">{t("customer.text.29")}</p>}
+        {!connectedChannels.length && <p className="text-sm">{t("customer.text.30")}</p>}
+        <details className="text-xs"><summary>{t("customer.text.35")}</summary>{Object.keys(SOCIAL_LIFECYCLE_CAPABILITIES).map(platform => <p key={platform} className="mt-2"><strong>{platform}:</strong> {t(`customer.provider.${platform}.analytics`)}</p>)}</details>
+      </section>
     </div>);
 }

@@ -4,6 +4,7 @@ export const PLATFORM_ADMIN_GROUPS = [
   { key: "customers", items: [
     { href: "/app/admin/customers", label: "Customers" },
     { href: "/app/admin/workspaces", label: "Workspaces" },
+    { href: "/app/admin/metrics", label: "Post metrics" },
   ] },
   { key: "revenue", items: [
     { href: "/app/admin/payments", label: "Payments" },

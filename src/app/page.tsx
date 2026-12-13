@@ -154,10 +154,12 @@ export default async function HomePage() {
               title: t("public.home.text20"),
               desc: t("public.home.text21"),
             },
-          ].map((feat) => {
+          ].map((feat, index) => {
             const Icon = feat.icon;
+            // Stable key: a translated title changes with the language and would remount the item,
+            // leaving it stuck in its hidden entry animation state.
             return (
-              <StaggerItem key={feat.title}>
+              <StaggerItem key={index}>
                 <HoverLiftCard className="surface-card h-full rounded-3xl p-6 transition-colors hover:border-violet-500/40">
                   <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600/20 to-cyan-500/20 text-cyan-400">
                     <Icon className="h-5 w-5" />

@@ -2205,5 +2205,9 @@
   "admin.payments.paypalSave": "Verificar y guardar",
   "admin.payments.paypalSaved": "PayPal aceptó las credenciales. Quedaron guardadas cifradas.",
   "admin.payments.paypalClear": "Quitar del panel (usar variables de entorno)",
-  "admin.payments.paypalCleared": "Credenciales del panel quitadas. PayPal vuelve a usar las variables de entorno."
+  "admin.payments.paypalCleared": "Credenciales del panel quitadas. PayPal vuelve a usar las variables de entorno.",
+  "social.managed.allDisconnected": "Desconectada",
+  "social.managed.disconnectedHint": "Esta cuenta está desconectada y POSTIF-AI ya no publica en ella. Reconéctala para volver a publicar.",
+  "social.managed.disconnectConfirm": "¿Desconectar {name}? POSTIF-AI borra sus credenciales guardadas y no podrá publicar en ella hasta que la reconectes.",
+  "social.managed.disconnectConfirmAction": "Sí, desconectar"
 }

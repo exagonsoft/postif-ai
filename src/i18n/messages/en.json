@@ -2205,5 +2205,9 @@
   "admin.payments.paypalSave": "Verify and save",
   "admin.payments.paypalSaved": "PayPal accepted the credentials. They are saved encrypted.",
   "admin.payments.paypalClear": "Remove from panel (use environment variables)",
-  "admin.payments.paypalCleared": "Panel credentials removed. PayPal uses the environment variables again."
+  "admin.payments.paypalCleared": "Panel credentials removed. PayPal uses the environment variables again.",
+  "social.managed.allDisconnected": "Disconnected",
+  "social.managed.disconnectedHint": "This account is disconnected and POSTIF-AI no longer publishes to it. Reconnect it to publish again.",
+  "social.managed.disconnectConfirm": "Disconnect {name}? POSTIF-AI deletes its stored credentials and cannot publish to it until you reconnect it.",
+  "social.managed.disconnectConfirmAction": "Yes, disconnect"
 }

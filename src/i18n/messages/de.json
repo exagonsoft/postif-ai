@@ -2205,5 +2205,9 @@
   "admin.payments.paypalSave": "Prüfen und speichern",
   "admin.payments.paypalSaved": "PayPal hat die Zugangsdaten akzeptiert. Sie sind verschlüsselt gespeichert.",
   "admin.payments.paypalClear": "Aus dem Panel entfernen (Umgebungsvariablen verwenden)",
-  "admin.payments.paypalCleared": "Panel-Zugangsdaten entfernt. PayPal verwendet wieder die Umgebungsvariablen."
+  "admin.payments.paypalCleared": "Panel-Zugangsdaten entfernt. PayPal verwendet wieder die Umgebungsvariablen.",
+  "social.managed.allDisconnected": "Getrennt",
+  "social.managed.disconnectedHint": "Dieses Konto ist getrennt und POSTIF-AI veröffentlicht nicht mehr darauf. Verbinde es erneut, um wieder zu veröffentlichen.",
+  "social.managed.disconnectConfirm": "{name} trennen? POSTIF-AI löscht die gespeicherten Zugangsdaten und kann erst nach erneutem Verbinden wieder darauf veröffentlichen.",
+  "social.managed.disconnectConfirmAction": "Ja, trennen"
 }

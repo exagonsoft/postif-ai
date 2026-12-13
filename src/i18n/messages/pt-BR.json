@@ -2205,5 +2205,9 @@
   "admin.payments.paypalSave": "Verificar e salvar",
   "admin.payments.paypalSaved": "O PayPal aceitou as credenciais. Elas foram salvas criptografadas.",
   "admin.payments.paypalClear": "Remover do painel (usar variáveis de ambiente)",
-  "admin.payments.paypalCleared": "Credenciais do painel removidas. O PayPal volta a usar as variáveis de ambiente."
+  "admin.payments.paypalCleared": "Credenciais do painel removidas. O PayPal volta a usar as variáveis de ambiente.",
+  "social.managed.allDisconnected": "Desconectada",
+  "social.managed.disconnectedHint": "Esta conta está desconectada e o POSTIF-AI não publica mais nela. Reconecte-a para voltar a publicar.",
+  "social.managed.disconnectConfirm": "Desconectar {name}? O POSTIF-AI apaga as credenciais salvas e não poderá publicar nela até você reconectá-la.",
+  "social.managed.disconnectConfirmAction": "Sim, desconectar"
 }

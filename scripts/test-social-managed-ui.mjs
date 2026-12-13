@@ -303,14 +303,22 @@ test("legacy credential forms stay collapsed; existing account actions and local
     assert.equal(accountsList.open, false);
     assert.equal(accountsList.querySelector("summary").textContent, translate("en", "social.managed.accountCount", { count: "1" }));
     const accountCard = view.container.querySelector("#social-account-42");
-    assert.equal(accountCard.querySelectorAll("button").length, 3);
+    assert.deepEqual([...accountCard.querySelectorAll("button")].map(item => item.textContent),
+      [text("social.managed.reconnect"), text("customer.text.667"), text("customer.text.668"), text("customer.text.669")]);
     assert.equal(accountCard.closest("details"), accountsList);
-    assert.equal(accountCard.querySelector('input[type="checkbox"]').checked, false);
+    assert.equal(accountCard.querySelector('input[type="checkbox"]'), null);
     globalThis.fetch = async (url, init) => {
       view.requests.push({ url, body: JSON.parse(init.body) });
       return { ok: true, json: async () => ({ ok: true, revocation: "local_only" }) };
     };
     await act(async () => [...accountCard.querySelectorAll("button")].find(item => item.textContent.includes(text("customer.text.669"))).click());
+    assert.equal(view.requests.length, 0, "disconnect asks for confirmation first");
+    assert.ok(accountCard.textContent.includes(translate("en", "social.managed.disconnectConfirm", { name: "Existing channel" })));
+    assert.equal(accountCard.querySelector('input[type="checkbox"]').checked, false);
+    await act(async () => [...accountCard.querySelectorAll("button")].find(item => item.textContent === text("social.managed.cancel")).click());
+    assert.equal(accountCard.querySelector('input[type="checkbox"]'), null);
+    await act(async () => [...accountCard.querySelectorAll("button")].find(item => item.textContent.includes(text("customer.text.669"))).click());
+    await act(async () => [...accountCard.querySelectorAll("button")].find(item => item.textContent.includes(text("social.managed.disconnectConfirmAction"))).click());
     assert.deepEqual(view.requests[0], { url: "/api/social", body: { action: "disconnect", accountId: 42 } });
     assert.ok(globalThis.__socialToasts[0].includes(text("social.managed.localDisconnect")));
   } finally { await view.close(); }
@@ -329,15 +337,59 @@ test("provider revocation is explicit, warned, and offered only for documented m
     }
     for (const id of [3, 4, 5]) assert.equal(view.container.querySelector(`#social-account-${id} input[type="checkbox"]`), null);
     const card = view.container.querySelector("#social-account-1");
+    assert.ok(!card.textContent.includes(text("social.managed.revocationWarning")));
+    await act(async () => [...card.querySelectorAll("button")].find(item => item.textContent.includes(text("customer.text.669"))).click());
     assert.ok(card.textContent.includes(text("social.managed.revocationWarning")));
     await act(async () => card.querySelector('input[type="checkbox"]').click());
     globalThis.fetch = async (url, init) => {
       view.requests.push({ url, body: JSON.parse(init.body) });
       return { ok: true, json: async () => ({ ok: true, revocation: "revoked" }) };
     };
-    await act(async () => [...card.querySelectorAll("button")].find(item => item.textContent.includes(text("customer.text.669"))).click());
+    await act(async () => [...card.querySelectorAll("button")].find(item => item.textContent.includes(text("social.managed.disconnectConfirmAction"))).click());
     assert.deepEqual(view.requests[0], { url: "/api/social", body: { action: "disconnect", accountId: 1, revokeProvider: true } });
     assert.ok(globalThis.__socialToasts[0].includes(text("social.managed.providerDisconnected")));
+  } finally { await view.close(); }
+});
+
+test("disconnected accounts offer only reconnection and stop counting as needing reconnection", async () => {
+  const accounts = [
+    { id: 7, platform: "youtube", accountName: "Old channel", handle: "@old", accountType: "channel", status: "disconnected", integrationMode: "managed_oauth", lastError: null },
+    { id: 8, platform: "linkedin", accountName: "Own token", handle: "own", accountType: "member", status: "disconnected", integrationMode: "customer_credentials", lastError: null },
+    { id: 9, platform: "tiktok", accountName: "Live", handle: "@live", accountType: "creator", status: "connected", integrationMode: "managed_oauth", lastError: null },
+  ];
+  const view = await mount({ accounts, managedAvailability: availability, maxChannels: 3, planName: "Starter", callbackOrigin: "https://app.example.test" }, SocialAccountsClient);
+  try {
+    const providerCard = view.container.querySelector('[data-managed-provider="youtube"]');
+    assert.ok(providerCard.textContent.includes(text("social.managed.allDisconnected")));
+    assert.equal(providerCard.querySelector("button").textContent, text("social.managed.connect"));
+    assert.deepEqual([...view.container.querySelectorAll('[id^="social-account-"]')].map(card => card.id), ["social-account-9", "social-account-7", "social-account-8"]);
+    const disconnected = view.container.querySelector("#social-account-7");
+    assert.deepEqual([...disconnected.querySelectorAll("button")].map(item => item.textContent), [text("social.managed.reconnect")]);
+    assert.ok(disconnected.textContent.includes(text("social.managed.disconnectedHint")));
+    await act(async () => disconnected.querySelector("button").click());
+    const permissions = view.container.querySelector('section[tabindex="-1"]');
+    assert.ok(permissions.textContent.includes("YouTube"));
+    assert.equal(document.activeElement, permissions);
+    const advanced = view.container.querySelector("details");
+    assert.equal(advanced.open, false);
+    await act(async () => view.container.querySelector("#social-account-8 button").click());
+    assert.equal(advanced.open, true);
+    assert.equal(advanced.querySelector("select").value, "linkedin");
+    assert.equal(view.requests.length, 0);
+  } finally { await view.close(); }
+});
+
+test("account actions translate code-only failures instead of showing raw codes", async () => {
+  const account = { id: 3, platform: "tiktok", accountName: "Live", handle: "@live", accountType: "creator", status: "connected", integrationMode: "managed_oauth", lastError: null };
+  const view = await mount({ accounts: [account], managedAvailability: availability, maxChannels: 3, planName: "Starter", callbackOrigin: "https://app.example.test" }, SocialAccountsClient);
+  try {
+    globalThis.fetch = async () => ({ ok: false, json: async () => ({ error: "FORBIDDEN", code: "FORBIDDEN" }) });
+    const card = view.container.querySelector("#social-account-3");
+    await act(async () => [...card.querySelectorAll("button")].find(item => item.textContent.includes(text("customer.text.667"))).click());
+    assert.equal(globalThis.__socialToasts[0][1], text("social.managed.error.FORBIDDEN"));
+    globalThis.fetch = async () => ({ ok: false, json: async () => ({ error: "Token expired at the provider.", code: "TOKEN_EXPIRED" }) });
+    await act(async () => [...card.querySelectorAll("button")].find(item => item.textContent.includes(text("customer.text.667"))).click());
+    assert.equal(globalThis.__socialToasts[1][1], "Token expired at the provider.");
   } finally { await view.close(); }
 });
 

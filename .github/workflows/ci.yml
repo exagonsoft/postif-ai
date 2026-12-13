@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [staging, master]
+  pull_request:
+    branches: [staging, master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Placeholder values only: no real secrets, databases or providers are used in CI.
+    env:
+      APP_URL: https://ci.example.test
+      MONGODB_URI: mongodb://127.0.0.1:27017
+      MONGODB_DB: postif_ci
+      ENCRYPTION_SECRET: ci-encryption-secret-000000000000000000
+      WORKER_SECRET: ci-worker-secret-11111111111111111111111
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Cache MongoDB test binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Unit and UI tests
+        run: npm test
+      - name: MongoDB integration tests (in-memory replica set)
+        run: npm run test:db
+      - name: Production build
+        run: npm run build

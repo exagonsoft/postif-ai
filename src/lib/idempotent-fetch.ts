@@ -12,7 +12,7 @@ export function createIdempotentFetcher() {
     const result: unknown = await response.clone().json();
     if (result !== null && typeof result === "object" &&
       ((response.ok && "ok" in result && result.ok === true) ||
-       (url === "/api/ai/generate" && !response.ok && "code" in result && result.code === "AI_REQUEST_FAILED" && "safeToRetry" in result && result.safeToRetry === true)) &&
+       (["/api/ai/generate", "/api/onboarding", "/api/brand-intelligence"].includes(url) && !response.ok && "code" in result && result.code === "AI_REQUEST_FAILED" && "safeToRetry" in result && result.safeToRetry === true)) &&
       pending.get(signature) === key) pending.delete(signature);
     return response;
   };

@@ -196,7 +196,9 @@ export const AI_OPERATION_COSTS: Record<string, { label: string; credits: number
   repurpose_content: { label: "Smart Content Repurposing", credits: 12 },
   campaign_blueprint: { label: "AI Campaign Plan Generator", credits: 18 },
   agent_strategy: { label: "AI Agent Weekly Plan & Strategy", credits: 15 },
-  brand_discovery: { label: "AI Website Brand Discovery", credits: 12 },
+  brand_analysis: { label: "AI Brand Analysis", credits: 4 },
+  brand_strategy: { label: "AI Brand Content Strategy", credits: 6 },
+  brand_section: { label: "AI Brand Section Refresh", credits: 3 },
   media_blueprint: { label: "AI Visual Prompt & Alt-Text", credits: 6 },
   conversation_agent_test: { label: "AI Agent Sandbox Test", credits: 3 },
 };

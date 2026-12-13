@@ -1,3 +1,4 @@
+import { brandBrief } from "./brand-intelligence";
 import { db } from "@/db";
 import { agentConfigurations, agentActions, brands, posts, workspaces, workspaceMembers } from "@/db/schema";
 import { planningRuns, planningSchedules, type PlanningRun } from "@/db/worker-schema";
@@ -67,7 +68,7 @@ export async function runRecurringPlanning({ deadline = Date.now() + 20000, limi
         }
         if (run.brandId !== brand.id) throw new WorkflowError("Planning brand changed during a run. Re-enable recurring planning to start a new period.", 409);
         const { weeklyPlan } = await generateWeeklyPlan({
-          workspaceId: schedule.workspaceId, userId: schedule.enabledBy, brandName: brand.name,
+          workspaceId: schedule.workspaceId, userId: schedule.enabledBy, brandName: brand.name, brandBrief: brandBrief(brand),
           description: brand.description, audience: brand.targetAudience, contentPillars: brand.contentPillars,
           objectives: configuration.objectives, platforms: configuration.allowedPlatforms, maxPostsPerWeek: run.total,
           requestKey: `planner:${run.key}:strategy`, deadline,
@@ -91,6 +92,7 @@ export async function runRecurringPlanning({ deadline = Date.now() + 20000, limi
           objective: configuration.objectives.join(", "), audience: brand.targetAudience,
           platforms: [slot.platform], tone: brand.tone || "Professional", language: "English",
           contentType: "Educational Post", length: "medium", keywords: [], cta: "",
+          brandBrief: brandBrief(brand),
           requestKey: `planner:${run.key}:draft:${run.cursor}`, deadline,
         });
         await db.transaction(async tx => {

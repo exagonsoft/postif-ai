@@ -1,3 +1,4 @@
+import type { BrandIntelligence } from "../lib/brand-intelligence";
 import { defineCollection } from "./model";
 import { entitlementCollections } from "./entitlement-schema";
 import { accountCollections } from "./account-schema";
@@ -130,6 +131,9 @@ export interface BrandsDocument {
   colorAccent: string;
   isActive: boolean;
   createdAt: Date;
+  /** Structured brand intelligence (brand-intelligence.ts). Absent on brands created before it existed. */
+  intelligence?: BrandIntelligence | null;
+  intelligenceUpdatedAt?: Date | null;
 }
 export const brands = defineCollection<BrandsDocument>("brands", {
   defaults: () => ({ websiteUrl: "", industry: "", description: "", productsServices: "", targetAudience: "", brandVoice: "", tone: "Professional", marketingGoals: [], contentPillars: [], suggestedHashtags: [], colorPrimary: "#7C3AED", colorAccent: "#06B6D4", isActive: true, createdAt: new Date() }),
@@ -138,7 +142,7 @@ export const brands = defineCollection<BrandsDocument>("brands", {
   unique: ["id"],
   indexes: [{"workspaceId":1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"}],
-  validator: {"bsonType":"object","required":["id","workspaceId","name","websiteUrl","industry","description","productsServices","targetAudience","brandVoice","tone","marketingGoals","contentPillars","suggestedHashtags","colorPrimary","colorAccent","isActive","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"name":{"bsonType":"string"},"websiteUrl":{"bsonType":"string"},"industry":{"bsonType":"string"},"description":{"bsonType":"string"},"productsServices":{"bsonType":"string"},"targetAudience":{"bsonType":"string"},"brandVoice":{"bsonType":"string"},"tone":{"bsonType":"string"},"marketingGoals":{"bsonType":"array"},"contentPillars":{"bsonType":"array"},"suggestedHashtags":{"bsonType":"array"},"colorPrimary":{"bsonType":"string"},"colorAccent":{"bsonType":"string"},"isActive":{"bsonType":"bool"},"createdAt":{"bsonType":"date"}}},
+  validator: {"bsonType":"object","required":["id","workspaceId","name","websiteUrl","industry","description","productsServices","targetAudience","brandVoice","tone","marketingGoals","contentPillars","suggestedHashtags","colorPrimary","colorAccent","isActive","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"name":{"bsonType":"string"},"websiteUrl":{"bsonType":"string"},"industry":{"bsonType":"string"},"description":{"bsonType":"string"},"productsServices":{"bsonType":"string"},"targetAudience":{"bsonType":"string"},"brandVoice":{"bsonType":"string"},"tone":{"bsonType":"string"},"marketingGoals":{"bsonType":"array"},"contentPillars":{"bsonType":"array"},"suggestedHashtags":{"bsonType":"array"},"colorPrimary":{"bsonType":"string"},"colorAccent":{"bsonType":"string"},"isActive":{"bsonType":"bool"},"createdAt":{"bsonType":"date"},"intelligence":{"bsonType":["object","null"]},"intelligenceUpdatedAt":{"bsonType":["date","null"]}}},
 });
 
 export interface SocialAccountsDocument {

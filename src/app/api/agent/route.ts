@@ -1,3 +1,4 @@
+import { brandBrief } from "@/lib/brand-intelligence";
 import { notificationFields } from "@/lib/notification-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
@@ -97,7 +98,7 @@ export async function POST(req: Request) {
             if (!configuration) throw new WorkflowError("Agent configuration not found.", 404);
             if (configuration.isPaused) throw new WorkflowError("Resume planning before generating a weekly plan.", 409);
             const { weeklyPlan, meta } = await generateWeeklyPlan({
-                workspaceId: ctx.workspace.id, userId: ctx.user.id, brandName: ctx.activeBrand.name,
+                workspaceId: ctx.workspace.id, userId: ctx.user.id, brandName: ctx.activeBrand.name, brandBrief: brandBrief(ctx.activeBrand),
                 description: ctx.activeBrand.description, audience: ctx.activeBrand.targetAudience,
                 contentPillars: ctx.activeBrand.contentPillars, objectives: configuration.objectives,
                 platforms: configuration.allowedPlatforms, maxPostsPerWeek: configuration.maxPostsPerWeek,

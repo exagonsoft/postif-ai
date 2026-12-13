@@ -4,17 +4,16 @@ import { db } from "@/db";
 import { workspaces, workspaceMembers, brands, aiConfigurations, agentConfigurations, notifications, auditLogs, sessions, } from "@/db/schema";
 import { eq } from "@/db/filters";
 import { getAuthContext, SESSION_COOKIE_NAME } from "@/lib/auth";
-import { runBrandDiscovery } from "@/lib/ai-engine";
 import { getPlanDefinition } from "@/lib/plans";
 import { encryptSecret, hashToken } from "@/lib/crypto";
 import { cookies } from "next/headers";
 import { getWorkspaceEntitlements } from "@/lib/entitlements";
 import { WorkflowError } from "@/lib/post-policy";
 import { z } from "zod";
-import { readWebsiteSnapshot } from "@/lib/website-snapshot";
+import { DISCOVERY_ACTIONS, runDiscoveryAction, type DiscoveryAction } from "@/lib/brand-discovery-api";
+import { evidenceOf, groundBrandIntelligence, hasIntelligence, legacyBrandFields, parseBrandIntelligence } from "@/lib/brand-intelligence";
 import { getRequestLocale } from "@/i18n/server";
 
-const DISCOVERY_LANGUAGES: Record<string, string> = { en: "English", es: "Spanish", de: "German", "pt-BR": "Brazilian Portuguese" };
 export async function POST(req: Request) {
     try {
         const ctx = await getAuthContext();
@@ -30,37 +29,11 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Your active workspace changed. Reload onboarding before continuing." }, { status: 409 });
         }
         const action = body.action as string;
-        if (action === "discover") {
+        if ((DISCOVERY_ACTIONS as readonly string[]).includes(action)) {
             if (ctx.memberRole !== "owner") throw new WorkflowError("Use a workspace you own for brand discovery, or enter the new brand details manually.", 403);
-            const brandName = String(body.brandName || "").trim();
-            const websiteUrl = String(body.websiteUrl || "").trim();
-            const notes = String(body.notes || "").trim();
-            if (brandName.length > 300 || websiteUrl.length > 2000 || notes.length > 10000) throw new WorkflowError("Brand discovery input is too long.");
             const requestKey = z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/).optional().parse(req.headers.get("Idempotency-Key") ?? undefined);
-            if (!brandName) {
-                return NextResponse.json({ error: "Brand name is required" }, { status: 400 });
-            }
-            // The site is read before reserving AI usage; an unreadable site only means a thinner profile.
-            const website = websiteUrl ? await readWebsiteSnapshot(websiteUrl) : null;
-            try {
-                const result = await runBrandDiscovery({
-                    workspaceId: ctx.workspace.id,
-                    userId: ctx.user.id,
-                    requestKey,
-                    brandName,
-                    websiteUrl,
-                    notes,
-                    language: DISCOVERY_LANGUAGES[await getRequestLocale()] ?? "English",
-                    website,
-                });
-                return NextResponse.json({ ok: true, ...result, website: { requested: !!websiteUrl, read: !!website, title: website?.title ?? null } });
-            } catch (error) {
-                // Missing or unusable AI access is an expected state during setup: the wizard falls back to a short manual form.
-                if (error instanceof Error && /OpenAI|AI credits|Managed OpenAI/.test(error.message)) {
-                    return NextResponse.json({ error: error.message, code: "AI_UNAVAILABLE" }, { status: 409 });
-                }
-                throw error;
-            }
+            const result = await runDiscoveryAction(action as DiscoveryAction, body, { workspaceId: ctx.workspace.id, userId: ctx.user.id, locale: await getRequestLocale(), requestKey });
+            return NextResponse.json(result.body, { status: result.status });
         }
         if (action === "complete") {
             const workspaceName = String(body.workspaceName || ctx.workspace.name).trim();
@@ -72,6 +45,7 @@ export async function POST(req: Request) {
             const targetAudience = String(body.targetAudience || "").trim();
             const brandVoice = String(body.brandVoice || "").trim();
             const tone = String(body.tone || "Professional").trim();
+            if (JSON.stringify(body.intelligence ?? null).length > 120000) throw new WorkflowError("The brand profile is too large.");
             const marketingGoals = Array.isArray(body.marketingGoals) ? body.marketingGoals : [];
             const contentPillars = Array.isArray(body.contentPillars) ? body.contentPillars : [];
             const suggestedHashtags = Array.isArray(body.suggestedHashtags)
@@ -118,6 +92,9 @@ export async function POST(req: Request) {
                 name: workspaceName,
                 aiBillingMode,
             });
+            // The reviewed profile is the source of truth when there is one; the flat fields follow from it.
+            const intelligence = body.intelligence ? parseBrandIntelligence(body.intelligence) : null;
+            const grounded = hasIntelligence(intelligence) ? groundBrandIntelligence(intelligence, evidenceOf(intelligence), "submitted") : null;
             const brandValues = {
                 name: brandName,
                 websiteUrl,
@@ -130,6 +107,7 @@ export async function POST(req: Request) {
                 marketingGoals,
                 contentPillars,
                 suggestedHashtags,
+                ...(grounded ? { ...legacyBrandFields(grounded), intelligence: grounded, intelligenceUpdatedAt: new Date() } : {}),
                 isActive: true,
             };
             const [existingBrand] = await tx.find(brands, eq("workspaceId", workspace.id), { sort: { id: 1 }, limit: 1 });
@@ -154,8 +132,8 @@ export async function POST(req: Request) {
                 brandId: brand.id,
                 mode: plan.autopilotEnabled ? "assisted" : "manual",
                 allowedPlatforms: selectedPlatforms,
-                objectives: marketingGoals,
-                currentStrategy: selectedPlatforms.length
+                objectives: brandValues.marketingGoals,
+                currentStrategy: grounded?.strategy.summary ? grounded.strategy.summary.slice(0, 2000) : selectedPlatforms.length
                     ? `Execute multi-platform growth across ${selectedPlatforms.join(", ")} aligned with ${brandName}'s core pillars.`
                     : `Grow ${brandName}'s social presence around its core content pillars.`,
                 updatedAt: new Date(),

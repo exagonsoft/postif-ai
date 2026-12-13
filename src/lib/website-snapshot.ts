@@ -86,9 +86,9 @@ function decode(text: string) {
     return entities[code.toLowerCase()] ?? match;
   });
 }
-const clean = (text: string) => decode(text.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+export const clean = (text: string) => decode(text.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 // Attribute values may be double-quoted, single-quoted or unquoted (valid HTML).
-function attribute(tag: string, name: string) {
+export function attribute(tag: string, name: string) {
   const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i"));
   return match ? match[1] ?? match[2] ?? match[3] : undefined;
 }
@@ -109,10 +109,9 @@ export function extractWebsiteContent(html: string, url: string): WebsiteSnapsho
   return { url, title: title.slice(0, 200), description: description.slice(0, 500), headings: [...new Set(headings)].slice(0, 15), text: text.slice(0, TEXT_LIMIT) };
 }
 
-/** Returns null when the site cannot be read safely; discovery then relies on the customer's own description. */
-export async function readWebsiteSnapshot(input: string, timeoutMs = 6000): Promise<WebsiteSnapshot | null> {
+/** Fetches one public HTML page, following up to three re-validated redirects. Null when it cannot be read safely. */
+export async function fetchPublicHtml(input: string, deadline: number): Promise<{ url: string; html: string } | null> {
   let url = normalizeWebsiteUrl(input);
-  const deadline = Date.now() + timeoutMs;
   try {
     for (let hop = 0; url && hop <= MAX_REDIRECTS; hop++) {
       const response = await request(url, deadline);
@@ -120,9 +119,16 @@ export async function readWebsiteSnapshot(input: string, timeoutMs = 6000): Prom
       if (response.status !== 200 || !/text\/html|application\/xhtml\+xml/i.test(response.type)) return null;
       const charset = response.type.match(/charset=([\w-]+)/i)?.[1]?.toLowerCase();
       const html = new TextDecoder(charset && ["utf-8", "utf8", "iso-8859-1", "latin1", "windows-1252"].includes(charset) ? charset : "utf-8").decode(response.body);
-      const snapshot = extractWebsiteContent(html, url.toString());
-      return snapshot.title || snapshot.description || snapshot.text ? snapshot : null;
+      return { url: url.toString(), html };
     }
-  } catch { /* Unreachable, blocked or slow sites fall back to the customer's description. */ }
+  } catch { /* Unreachable, blocked or slow pages are skipped. */ }
   return null;
+}
+
+/** Returns null when the site cannot be read safely; discovery then relies on the customer's own description. */
+export async function readWebsiteSnapshot(input: string, timeoutMs = 6000): Promise<WebsiteSnapshot | null> {
+  const page = await fetchPublicHtml(input, Date.now() + timeoutMs);
+  if (!page) return null;
+  const snapshot = extractWebsiteContent(page.html, page.url);
+  return snapshot.title || snapshot.description || snapshot.text ? snapshot : null;
 }

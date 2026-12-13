@@ -248,7 +248,7 @@ export const posts = defineCollection<PostsDocument>("posts", {
   primaryKey: "id",
   autoId: true,
   unique: ["id"],
-  indexes: [{"workspaceId":1},{"status":1}],
+  indexes: [{"workspaceId":1},{"status":1},{"workspaceId":1,"status":1,"createdAt":-1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"},{"target":"brands","field":"brandId","onDelete":"cascade"}],
   validator: {"bsonType":"object","required":["id","workspaceId","brandId","campaignId","title","topic","baseContent","contentType","tone","status","scheduledAt","publishedAt","timezone","platforms","variants","mediaIds","createdByAgent","approvalNote","requiresApproval","approvedAt","approvedBy","notifyOnPublish","automaticMedia","automaticMediaId","idempotencyKey","createdAt","updatedAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double"]},"campaignId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"topic":{"bsonType":"string"},"baseContent":{"bsonType":"string"},"contentType":{"bsonType":"string"},"tone":{"bsonType":"string"},"status":{"bsonType":"string"},"scheduledAt":{"bsonType":["date","null"]},"publishedAt":{"bsonType":["date","null"]},"timezone":{"bsonType":"string"},"platforms":{"bsonType":"array"},"variants":{"bsonType":"object"},"mediaIds":{"bsonType":"array"},"createdByAgent":{"bsonType":"bool"},"approvalNote":{"bsonType":["string","null"]},"requiresApproval":{"bsonType":"bool"},"approvedAt":{"bsonType":["date","null"]},"approvedBy":{"bsonType":["int","long","double","null"]},"notifyOnPublish":{"bsonType":"bool"},"automaticMedia":{"bsonType":["object","null"]},"automaticMediaId":{"bsonType":["int","long","double","null"]},"idempotencyKey":{"bsonType":["string","null"]},"createdAt":{"bsonType":"date"},"updatedAt":{"bsonType":"date"}}},
 });
@@ -278,7 +278,7 @@ export const publishingJobs = defineCollection<PublishingJobsDocument>("publishi
   primaryKey: "id",
   autoId: true,
   unique: ["id","idempotencyKey"],
-  indexes: [{"workspaceId":1},{"status":1,"scheduledFor":1},{"status":1,"nextCheckAt":1}],
+  indexes: [{"workspaceId":1},{"status":1,"scheduledFor":1},{"status":1,"nextCheckAt":1},{"workspaceId":1,"status":1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"},{"target":"posts","field":"postId","onDelete":"cascade"},{"target":"social_accounts","field":"socialAccountId","onDelete":"set null"}],
   validator: {
     bsonType: "object",
@@ -455,7 +455,7 @@ export const notifications = defineCollection<NotificationsDocument>("notificati
   primaryKey: "id",
   autoId: true,
   unique: ["id"],
-  indexes: [{"workspaceId":1}],
+  indexes: [{"workspaceId":1},{"workspaceId":1,"createdAt":-1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"}],
   validator: {"bsonType":"object","required":["id","workspaceId","userId","type","title","message","isRead","actionHref","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"userId":{"bsonType":["int","long","double","null"]},"type":{"bsonType":"string"},"title":{"bsonType":"string"},"message":{"bsonType":"string"},"isRead":{"bsonType":"bool"},"actionHref":{"bsonType":"string"},"createdAt":{"bsonType":"date"}}},
 });

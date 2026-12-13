@@ -74,7 +74,7 @@ export async function POST(req: Request) {
                     return NextResponse.json({ error: "Post saved, but publishing could not be confirmed. Check the calendar and the platform before trying again." }, { status: 500 });
                 }
                 [post] = await db.find(posts, { id: post.id, workspaceId: ctx.workspace.id });
-                const jobs = await db.find(publishingJobs, { postId: post.id, workspaceId: ctx.workspace.id, deliveryMode: "immediate", status: { $ne: "cancelled" } });
+                const jobs = await db.find(publishingJobs, { postId: post.id, workspaceId: ctx.workspace.id, deliveryMode: "immediate", status: { $ne: "cancelled" } }, { sort: { id: 1 } });
                 return NextResponse.json({ ok: true, post, publishing: jobs.map(({ id, platform, status, errorMessage }) => ({ id, platform, status, errorMessage })) });
             }
             return NextResponse.json({ ok: true, post });

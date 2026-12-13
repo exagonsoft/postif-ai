@@ -120,7 +120,7 @@ export async function retainPublishedUsage(post: PostsDocument, connection: Conn
 }
 
 export async function releasePublishingReservation(workspaceId: number, postId: number, connection: Connection) {
-  const jobs = await connection.find(publishingJobs, { workspaceId, postId });
+  const jobs = await connection.find(publishingJobs, { workspaceId, postId }, { sort: { id: 1 } });
   if (jobs.some(job => ["processing", "completed", "uncertain"].includes(job.status) || job.externalPostId || job.encryptedProviderState)) return;
   await connection.update(publishingReservations, { key: `${workspaceId}:${postId}`, status: "reserved" }, { status: "released" });
 }

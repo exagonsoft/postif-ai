@@ -13,8 +13,19 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional customer-managed KMS key ARN for that secret. Leave empty for the default key.
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: ENABLED starts calling the worker every minute. Scheduled posts are not published while this is DISABLED.
+  AlertEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: Optional address that receives alarms when the worker fails or stops running (confirm the SNS subscription email).
 Conditions:
   HasKmsKey: !Not [!Equals [!Ref SecretKmsKeyArn, ""]]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 Resources:
   ScheduleGroup:
     Type: AWS::Scheduler::ScheduleGroup
@@ -116,13 +127,55 @@ Resources:
       GroupName: !Ref ScheduleGroup
       ScheduleExpression: rate(1 minute)
       FlexibleTimeWindow: { Mode: "OFF" }
-      State: DISABLED
+      State: !Ref ScheduleState
       Target:
         Arn: !GetAtt Invoker.Arn
         RoleArn: !GetAtt ScheduleRole.Arn
         RetryPolicy:
           MaximumEventAgeInSeconds: 60
           MaximumRetryAttempts: 1
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlertEmail
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+  # The trigger throws whenever /api/worker fails or reports a degraded sweep, so Lambda errors mean
+  # publishing, media or notification work is not completing.
+  WorkerFailingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmDescription: POSTIF-AI worker failed 3 or more times in 5 minutes. Scheduled posts may be delayed.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref Invoker }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  # No invocations at all means the schedule is disabled or gone: nothing is being published.
+  WorkerStoppedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmDescription: POSTIF-AI worker has not run for 10 minutes. Check that the schedule is ENABLED.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{ Name: FunctionName, Value: !Ref Invoker }]
+      Statistic: Sum
+      Period: 600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
 Outputs:
   WorkerEndpoint:
     Value: !Sub ${AppOrigin}/api/worker

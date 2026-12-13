@@ -103,7 +103,7 @@ These are not additional application variables to copy into `.env.production`.
 | `NEXT_RUNTIME` | B, runtime framework control | Next.js selects the instrumentation runtime. Do not supply it as custom configuration. |
 | `AWS_APP_ID`, `AWS_BRANCH` | B, O runtime host markers | Amplify-owned build identifiers. Required by the environment-preparation CLI; also consulted by the FFmpeg host guard. Not serialized. |
 | `AWS_EXECUTION_ENV` | O, platform runtime marker | AWS-owned FFmpeg host-detection signal; not serialized or required from Console. |
-| `APP_ORIGIN` | F, W; separate HTTP invoker | `infra\worker-trigger.yaml:72-82` maps its AppOrigin template parameter to this variable. This is intentionally not an alias for Next.js `APP_URL`. |
+| `APP_ORIGIN` | F, W; separate HTTP invoker | The `Invoker` function in `infra\worker-trigger.yaml` maps its AppOrigin template parameter to this variable. This is intentionally not an alias for Next.js `APP_URL`. |
 | `WORKER_SECRET_ARN` | F, W; separate HTTP invoker | Same template maps an existing Secrets Manager secret identifier. The invoker reads the raw worker token and only sends authenticated HTTP requests to Next.js. The template's schedule is disabled by default; nothing was deployed. |
 | `MONGO_TEST_DATABASE` | Test-only | Isolated MongoDB test/fixture safety guard, not a production feature flag. |
 | `MEDIA_STORAGE_UNIT_TEST` | Test-only | Allows isolated S3 mocks, not production storage behavior. |

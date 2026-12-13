@@ -1,4 +1,5 @@
 import { evaluateSpendGuard } from "./ai-costs";
+import { trackPostMetrics } from "./post-metrics";
 import { randomUUID } from "node:crypto";
 import { db } from "@/db";
 import { workerStates } from "@/db/worker-schema";
@@ -42,6 +43,7 @@ export async function runWorkerSweep() {
     { name: "media", budget: 14000, run: options => refreshPendingMedia({ ...options, limit: 3 }) },
     { name: "planning", budget: 16000, run: options => runRecurringPlanning({ ...options, limit: 2 }) },
     { name: "analytics", budget: 5000, run: options => syncSocialAnalytics({ ...options, limit: 2 }) },
+    { name: "post_metrics", budget: 6000, run: options => trackPostMetrics({ deadline: options.deadline, limit: 5 }) },
     { name: "notifications", budget: 5000, run: options => deliverNotifications({ ...options, limit: 2 }) },
     { name: "billing_reconciliation", budget: 5000, run: options => refreshSubscriptionAllowances({ ...options, limit: 1, reconcile: true }) },
     { name: "media_upload_cleanup", budget: 4000, run: options => cleanupExpiredMediaUploads({ ...options, limit: 3 }) },

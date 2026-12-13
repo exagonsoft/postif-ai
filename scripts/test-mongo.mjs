@@ -150,6 +150,7 @@ try {
   await run("scripts/test-manual-payments-mongo.mjs", { BILLING_ENABLED: "true" });
   await run("scripts/test-credit-packs-mongo.mjs");
   await run("scripts/test-spend-guard-mongo.mjs");
+  await run("scripts/test-post-metrics-mongo.mjs");
   await run("scripts/test-social-managed-mongo.mjs");
   if (!process.argv.includes("--managed-social")) {
     if (!process.argv.includes("--social") && !process.argv.includes("--social-local")) await run("scripts/test-media-generation.mjs");

@@ -29,7 +29,7 @@ export async function assertSocialConnectCapacity(workspaceId: number, accountId
   const connected = await connection.find(socialAccounts, { workspaceId, status: "connected" });
   if (!connected.some(account => account.id === accountId) && connected.length >= plan.maxChannels) throw new SocialProviderError("Your plan's connected-channel limit has been reached.", 403);
 }
-async function credentialsFor(account: SocialAccountsDocument) {
+export async function credentialsFor(account: SocialAccountsDocument) {
   const [stored] = await db.find(socialCredentials, { workspaceId: account.workspaceId, socialAccountId: account.id });
   const value = stored && decryptSecret(stored.encryptedCredentials);
   if (!value) throw new SocialProviderError("Reconnect this account with your own provider credentials.", 422);

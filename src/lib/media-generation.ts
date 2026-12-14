@@ -18,6 +18,7 @@ import { getMediaStorageConfig } from "./media-storage-config";
 import { directVideoPrompt, fallbackDirection } from "./video-direction";
 import { composeVideo, type EndCard } from "./video-end-card";
 import { discardNarration, prepareNarration, readyNarration } from "./video-narration";
+import { reviewVideoQuality, sampleFrames } from "./video-quality";
 import { mediaNarrations } from "@/db/worker-schema";
 import { researchProduct } from "./product-research";
 import { composeOpeningFrame, imagePreview } from "./video-frame";
@@ -437,15 +438,37 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
             if (asset.narration && hasTime(deadline, 6000)) await prepareNarration(asset, deadline - 1000);
             continue;
           }
+          const url = new URL(data.output?.[0]);
+          if (url.protocol !== "https:") throw new Error("Invalid generated video URL.");
+          let video: Buffer | null = null;
+          // Quality check, once per video and never after a regeneration: a clearly broken clip is rendered again,
+          // at the platform's cost, with the reviewer's correction added to the prompt.
+          if (asset.assetType === "video" && !asset.qualityCheck && !asset.qualityRetries) {
+            if (!hasTime(deadline, 14000)) continue;
+            video = await readLimitedResponse(await fetch(url, { signal: deadlineSignal(deadline - 9000, 6000) }));
+            const verdict = await sampleFrames(video, { deadline: deadline - 8000 })
+              .then(frames => reviewVideoQuality({ workspaceId: asset.workspaceId, assetId: asset.id, taskId: asset.providerJobId ?? "", request: asset.prompt,
+                productFacts: asset.productFacts, productPicture: !!asset.productFrameUrl, frames, deadline: deadline - 1500 }))
+              .catch(() => null);
+            const qualityCheck = { verdict: verdict?.verdict ?? "skipped" as const, problem: verdict?.problem ?? "", checkedAt: new Date() };
+            mediaDiagnostic("quality", { kind: asset.assetType, result: qualityCheck.verdict });
+            if (verdict?.verdict === "retry") {
+              const fix = verdict.fix.replace(/[.\s]*$/, ".");
+              const [requeued] = await db.update(mediaAssets, { id: asset.id, generationStatus: "processing", providerJobId: asset.providerJobId, qualityRetries: { $in: [null, 0] } }, {
+                generationStatus: "queued", providerJobId: null, videoSubmitStartedAt: null, generationError: null, qualityRetries: 1, qualityCheck,
+                providerPrompt: asset.providerPrompt ? `${asset.providerPrompt.replace(/[.\s]*$/, ".")} ${fix}`.slice(0, 1000) : asset.providerPrompt,
+                motionPrompt: asset.motionPrompt ? `${asset.motionPrompt.replace(/[.\s]*$/, ".")} ${fix}`.slice(0, 1000) : asset.motionPrompt });
+              if (requeued) await db.update(mediaReservations, { id: reservation.id, status: "reserved" }, { nextCheckAt: new Date() });
+              continue;
+            }
+            await db.update(mediaAssets, { id: asset.id, providerJobId: asset.providerJobId }, { qualityCheck });
+          }
           if (asset.narration && !(await db.find(mediaNarrations, { assetId: asset.id }, { projection: { id: 1 }, limit: 1 })).length) {
             if (hasTime(deadline, 6000)) await prepareNarration(asset, deadline - 1000, { final: true });
             continue;
           }
           if (!hasTime(deadline, needsFinishing(asset) ? 9000 : 5000)) continue;
-          const url = new URL(data.output?.[0]);
-          if (url.protocol !== "https:") throw new Error("Invalid generated video URL.");
-          const download = await fetch(url, { signal: deadlineSignal(deadline - 2000, 6000) });
-          const video = await readLimitedResponse(download);
+          video ??= await readLimitedResponse(await fetch(url, { signal: deadlineSignal(deadline - 2000, 6000) }));
           if (asset.assetType === "gif") await verifyGifEncoder({ deadline });
           const output = asset.assetType === "gif" ? await videoToGif(video, { deadline: deadline - 1500 }) : needsFinishing(asset) ? await finishVideo(video, asset, deadline) : video;
           await saveGeneratedMedia(asset, reservation, output);

@@ -202,6 +202,8 @@ export const AI_OPERATION_COSTS: Record<string, { label: string; credits: number
   media_blueprint: { label: "AI Visual Prompt & Alt-Text", credits: 6 },
   // Rewrites a video or GIF request as a filmable shot; included in the video price, so it is not listed on pricing.
   video_direction: { label: "AI Video Direction", credits: 0 },
+  // Checks a finished clip before delivery; included in the video price like the direction.
+  video_review: { label: "AI Video Quality Check", credits: 0 },
   conversation_agent_test: { label: "AI Agent Sandbox Test", credits: 3 },
 };
 

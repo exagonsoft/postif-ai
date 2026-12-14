@@ -73,6 +73,9 @@ const DIRECTED = "Slow dolly forward: a quiet green valley at dawn. Soft white c
 let mockVideoBytes = Buffer.from("000000186674797069736f6d00000000", "hex");
 // Voice-over: what the director adds to its answer, and what the speech endpoint received and returns.
 let directionExtras = {};
+// Quality review: the verdicts the reviewer gives, in order (then pass), and what it was shown.
+const reviewVerdicts = [];
+const reviewRequests = [];
 const speechBodies = [];
 let speechAudio = Buffer.alloc(0);
 globalThis.fetch = async (input, options) => {
@@ -90,6 +93,12 @@ globalThis.fetch = async (input, options) => {
     return failImage ? new Response(null, { status: 500 }) : Response.json({ id: `resp_image${imageCalls}`, status: "queued" });
   }
   if (/^https:\/\/api\.openai\.com\/v1\/responses\/resp_image\d+$/.test(url)) return Response.json({ id: url.split("/").pop(), status: "completed", output: [{ type: "image_generation_call", result: imageOutput }] });
+  if (url === "https://api.openai.com/v1/chat/completions" && /You review frames/.test(JSON.parse(options.body).messages[0].content)) {
+    const body = JSON.parse(options.body);
+    reviewRequests.push(body.messages[1].content);
+    const verdict = reviewVerdicts.shift() ?? { verdict: "pass", problem: "", fix: "" };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { total_tokens: 500 } });
+  }
   if (url === "https://api.openai.com/v1/chat/completions") {
     directionCalls++;
     const body = JSON.parse(options.body);
@@ -406,6 +415,40 @@ try {
     assert.doesNotMatch((await import("node:child_process")).spawnSync(ff, ["-hide_banner", "-i", "pipe:0"], { input: await readMedia(quiet), encoding: "buffer" }).stderr.toString(), /Audio:/);
     stored.push(quiet.storageKey);
     directionExtras = {};
+
+    // Quality review: a clearly broken clip is rendered once more with the correction, without charging again.
+    const { managedCosts } = await import("../src/lib/ai-costs.ts");
+    const since = new Date(Date.now() - 3600000);
+    const costBefore = (await managedCosts(since)).perWorkspace.get(workspaceId)?.video ?? 0;
+    await db.update(schema.workspaces, { id: workspaceId }, { aiCreditsBalance: 500 });
+    reviewVerdicts.push({ verdict: "retry", problem: "The dashboard text turned into gibberish.", fix: "The camera stays wide and steady so the dashboard stays crisp" });
+    const textBefore = videoCalls;
+    const reviewsBefore = reviewRequests.length;
+    const reviewed = await queueMedia(workspaceId, brandId, userId, { prompt: "Un anuncio de Pinity con su panel", kind: "video", aspectRatio: "16:9" });
+    for (let pass = 0; pass < 6 && (await db.find(schema.mediaAssets, { id: reviewed.id }))[0].generationStatus !== "ready"; pass++) await pollGeneration(reviewed.id);
+    const fixed = (await db.find(schema.mediaAssets, { id: reviewed.id }))[0];
+    assert.equal(fixed.generationStatus, "ready");
+    assert.equal(videoCalls - textBefore, 2, "One regeneration after a failed review");
+    assert.equal(fixed.qualityRetries, 1);
+    assert.equal(fixed.qualityCheck.verdict, "retry");
+    assert.equal(fixed.qualityCheck.problem, "The dashboard text turned into gibberish.");
+    assert.ok(videoPrompts.at(-1).endsWith("The camera stays wide and steady so the dashboard stays crisp."), "The correction reaches the video model");
+    assert.equal(reviewRequests.length - reviewsBefore, 1, "A regenerated clip is not reviewed again");
+    assert.equal(JSON.parse(reviewRequests[reviewsBefore][0].text).productPicture, false);
+    assert.equal(reviewRequests[reviewsBefore].filter(part => part.type === "image_url").length, 3, "The reviewer sees three frames");
+    assert.equal((await db.find(schema.workspaces, { id: workspaceId }))[0].aiCreditsBalance, 500 - 120, "The customer pays once");
+    const costAfter = (await managedCosts(since)).perWorkspace.get(workspaceId).video;
+    assert.ok(Math.abs(costAfter - costBefore - 1.2) < 1e-9, "The regeneration is counted as platform cost");
+    stored.push(fixed.storageKey);
+    // A passing review delivers the clip as rendered.
+    const textBeforePass = videoCalls;
+    const passed = await queueMedia(workspaceId, brandId, userId, { prompt: "Otro anuncio con su panel", kind: "video", aspectRatio: "16:9" });
+    for (let pass = 0; pass < 4 && (await db.find(schema.mediaAssets, { id: passed.id }))[0].generationStatus !== "ready"; pass++) await pollGeneration(passed.id);
+    const delivered = (await db.find(schema.mediaAssets, { id: passed.id }))[0];
+    assert.equal(delivered.generationStatus, "ready");
+    assert.equal(delivered.qualityCheck.verdict, "pass");
+    assert.equal(videoCalls - textBeforePass, 1);
+    stored.push(delivered.storageKey);
     mockVideoBytes = previousBytes;
   }
   process.env.RUNWAY_VIDEO_MODEL = "gen4_turbo";

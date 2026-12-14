@@ -137,8 +137,8 @@ function userContent(input: object) {
   if (!Array.isArray(images) || !images.length) return text;
   return [{ type: "text", text }, ...images.filter(url => typeof url === "string").map(url => ({ type: "image_url", image_url: { url, detail: "low" } }))];
 }
-const OPERATION_MODELS: Record<string, string> = { video_direction: "gpt-4.1" };
-const OPERATION_TIMEOUT_MS: Record<string, number> = { brand_analysis: 26000, brand_strategy: 24000, brand_section: 22000, video_direction: 10000 };
+const OPERATION_MODELS: Record<string, string> = { video_direction: "gpt-4.1", video_review: "gpt-4.1" };
+const OPERATION_TIMEOUT_MS: Record<string, number> = { brand_analysis: 26000, brand_strategy: 24000, brand_section: 22000, video_direction: 10000, video_review: 10000 };
 
 /** Runs one paid, idempotent, schema-validated model call. Shared with the brand intelligence stages. */
 export async function executeStructured<T>(workspaceId: number, userId: number | undefined, operation: string, prompt: string, input: Record<string, unknown> & { requestKey?: string; deadline?: number }, validator: z.ZodType<T>) {

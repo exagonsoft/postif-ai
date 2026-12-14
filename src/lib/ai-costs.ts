@@ -59,7 +59,7 @@ export async function managedCosts(since: Date) {
     db.aggregate<{ _id: { workspaceId: number; type: string; keyframe?: boolean }; count: number; seconds?: number; narrated?: number }>(mediaAssets, [
       // Finished media is "ready"; media still being generated has already been sent to the provider.
       { $match: { generationCredits: { $gt: 0 }, generationStartedAt: { $gte: since }, generationStatus: { $in: ["processing", "ready"] } } },
-      { $group: { _id: { workspaceId: "$workspaceId", type: "$assetType", keyframe: { $toBool: { $ifNull: ["$keyframeJobId", false] } } }, count: { $sum: 1 }, seconds: { $sum: { $ifNull: ["$durationSeconds", 5] } },
+      { $group: { _id: { workspaceId: "$workspaceId", type: "$assetType", keyframe: { $toBool: { $ifNull: ["$keyframeJobId", false] } } }, count: { $sum: 1 }, seconds: { $sum: { $multiply: [{ $ifNull: ["$durationSeconds", 5] }, { $add: [1, { $ifNull: ["$qualityRetries", 0] }] }] } },
         narrated: { $sum: { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$narration", ""] } }, 0] }, 1, 0] } } } },
     ]),
     db.aggregate<{ _id: number; credits: number }>(aiUsageRecords, [

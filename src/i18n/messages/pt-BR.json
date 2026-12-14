@@ -2722,5 +2722,6 @@
   "public.operation.brand_strategy": "Estratégia de conteúdo da marca com IA",
   "public.operation.brand_section": "Regenerar uma seção da marca com IA",
   "onboarding.stage.analysisPartial": "Não concluído: {sections}",
-  "onboarding.stage.sectionFailed": "Esta seção não pôde ser gerada desta vez. Regenere-a ou preencha você mesmo."
+  "onboarding.stage.sectionFailed": "Esta seção não pôde ser gerada desta vez. Regenere-a ou preencha você mesmo.",
+  "customer.mediaDraft.videoNeedsManaged": "Vídeo e GIF com IA precisam da IA gerenciada. Com sua própria chave da OpenAI você pode gerar imagens e enviar seu próprio vídeo abaixo."
 }

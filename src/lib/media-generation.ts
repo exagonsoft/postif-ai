@@ -21,11 +21,19 @@ function assertMediaStorageConfigured() {
   try { return getMediaStorageConfig(); }
   catch { throw new WorkflowError("Media storage is not configured correctly. Contact an administrator before generating media.", 409); }
 }
+async function resolveMediaMode(connection: Pick<Transaction, "find">, workspaceId: number) {
+  const { plan } = await getWorkspaceEntitlements(workspaceId, connection as Transaction);
+  const [config] = await connection.find(aiConfigurations, { workspaceId });
+  const [workspace] = await connection.find(workspaces, { id: workspaceId });
+  return { config, mode: plan.allowsConfigurableAiMode ? config?.mode ?? workspace?.aiBillingMode : plan.defaultAiMode };
+}
+/** Whether this workspace can generate video and GIFs: only with Managed AI and a configured video provider. */
+export async function videoGenerationAvailable(workspaceId: number) {
+  const { mode } = await resolveMediaMode(db, workspaceId);
+  return mode === "managed" && !!process.env.RUNWAY_API_KEY;
+}
 async function mediaPayer(tx: Transaction, workspaceId: number, kind: string) {
-  const { plan } = await getWorkspaceEntitlements(workspaceId, tx);
-  const [config] = await tx.find(aiConfigurations, { workspaceId });
-  const [workspace] = await tx.find(workspaces, { id: workspaceId });
-  const mode = plan.allowsConfigurableAiMode ? config?.mode ?? workspace?.aiBillingMode : plan.defaultAiMode;
+  const { config, mode } = await resolveMediaMode(tx, workspaceId);
   if (!["byok", "managed"].includes(mode)) throw new WorkflowError("Invalid AI billing mode.", 409);
   if (kind !== "image" && mode === "byok") throw new WorkflowError("BYOK video/GIF generation is not supported. No managed provider will be charged.", 409);
   const billingMode = mode as "byok" | "managed";

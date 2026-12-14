@@ -2722,5 +2722,6 @@
   "public.operation.brand_strategy": "AI brand content strategy",
   "public.operation.brand_section": "AI brand section refresh",
   "onboarding.stage.analysisPartial": "Not finished: {sections}",
-  "onboarding.stage.sectionFailed": "This section could not be generated this time. Regenerate it or fill it in yourself."
+  "onboarding.stage.sectionFailed": "This section could not be generated this time. Regenerate it or fill it in yourself.",
+  "customer.mediaDraft.videoNeedsManaged": "AI video and GIFs need Managed AI. With your own OpenAI key you can generate images, and upload your own video below."
 }

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { getAuthContext } from "@/lib/auth";
 import { ContentStudioClient } from "@/components/ContentStudioClient";
 import { getWorkspacePublishing } from "@/lib/workspace-publishing";
+import { videoGenerationAvailable } from "@/lib/media-generation";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export default async function AIContentStudioPage() {
     redirect("/login");
   }
 
-  const { isTeamWorkspace } = await getWorkspacePublishing(ctx.workspace.id);
+  const [{ isTeamWorkspace }, videoGeneration] = await Promise.all([getWorkspacePublishing(ctx.workspace.id), videoGenerationAvailable(ctx.workspace.id)]);
   return (
     <div className="space-y-6">
       <div>
@@ -32,6 +33,7 @@ export default async function AIContentStudioPage() {
         key={`${ctx.workspace.id}-${isTeamWorkspace}`}
         isTeamWorkspace={isTeamWorkspace}
         memberRole={ctx.memberRole}
+        videoGeneration={videoGeneration}
         brands={ctx.brands.map((b) => ({
           id: b.id,
           name: b.name,

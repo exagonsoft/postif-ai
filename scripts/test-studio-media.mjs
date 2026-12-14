@@ -102,6 +102,16 @@ try {
     const publishNow = [...document.querySelectorAll("button")].find(button => button.textContent.trim() === translations.en["customer.text.478"]);
     assert.ok(publishNow && !publishNow.disabled, "Team review defaults do not hide direct user intent");
   } finally { await act(async () => teamRoot.unmount()); }
+  const byokRoot = createRoot(document.getElementById("root"));
+  try {
+    await act(async () => byokRoot.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
+      brands: [{ id: 3, name: "Brand", tone: "Professional", targetAudience: "", suggestedHashtags: [] }],
+      defaultBrandId: 3, isTeamWorkspace: false, memberRole: "owner", videoGeneration: false,
+    })))));
+    const kinds = [...document.querySelectorAll("input[name=studio-generation-media]")];
+    assert.deepEqual(kinds.map(input => input.disabled), [false, false, true, true], "Video and GIF cannot be requested where they cannot be generated");
+    assert.ok(document.querySelector("[data-video-unavailable]")?.textContent.includes(translations.en["customer.mediaDraft.videoNeedsManaged"]));
+  } finally { await act(async () => byokRoot.unmount()); }
   currentKind = "video";
   const tiktokRoot = createRoot(document.getElementById("root"));
   try {

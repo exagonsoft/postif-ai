@@ -2722,5 +2722,6 @@
   "public.operation.brand_strategy": "KI-Content-Strategie der Marke",
   "public.operation.brand_section": "KI-Markenabschnitt neu erstellen",
   "onboarding.stage.analysisPartial": "Nicht fertig: {sections}",
-  "onboarding.stage.sectionFailed": "Dieser Abschnitt konnte diesmal nicht erstellt werden. Erstelle ihn neu oder fülle ihn selbst aus."
+  "onboarding.stage.sectionFailed": "Dieser Abschnitt konnte diesmal nicht erstellt werden. Erstelle ihn neu oder fülle ihn selbst aus.",
+  "customer.mediaDraft.videoNeedsManaged": "KI-Videos und GIFs brauchen die verwaltete KI. Mit deinem eigenen OpenAI-Schlüssel kannst du Bilder erstellen und unten ein eigenes Video hochladen."
 }

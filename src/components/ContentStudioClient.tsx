@@ -54,11 +54,14 @@ export function ContentStudioClient({
   defaultBrandId,
   isTeamWorkspace,
   memberRole,
+  videoGeneration = true,
 }: {
   brands: BrandOption[];
   defaultBrandId: number;
   isTeamWorkspace: boolean;
   memberRole: string;
+  /** False when the workspace cannot generate video or GIFs (its own OpenAI key, or no video provider). */
+  videoGeneration?: boolean;
 }) {
   const { t, formatNumber } = useAppLanguage();
 
@@ -643,10 +646,11 @@ export function ContentStudioClient({
           <legend className="px-2 text-sm font-bold">{t("customer.mediaDraft.choose")}</legend>
           <div className="flex flex-wrap gap-3">
             {([["none", t("customer.text.285")], ["image", t("customer.text.286")], ["video", t("customer.text.287")], ["gif", t("customer.text.288")]] as const).map(([kind, label]) => (
-              <label key={kind} className="cursor-pointer text-sm"><input type="radio" name="studio-generation-media" checked={(automaticMedia?.kind || "none") === kind} disabled={generating || !!mediaDraft || !!pendingMediaRequest} onChange={() => setAutomaticMedia(kind === "none" ? null : { kind })} className="mr-2" />{label}</label>
+              <label key={kind} className="cursor-pointer text-sm"><input type="radio" name="studio-generation-media" checked={(automaticMedia?.kind || "none") === kind} disabled={generating || !!mediaDraft || !!pendingMediaRequest || (!videoGeneration && (kind === "video" || kind === "gif"))} onChange={() => setAutomaticMedia(kind === "none" ? null : { kind })} className="mr-2" />{label}</label>
             ))}
           </div>
           <p className="text-xs text-[var(--text-secondary)]">{t("customer.mediaDraft.explanation")}</p>
+          {!videoGeneration && <p className="text-xs text-amber-400" data-video-unavailable>{t("customer.mediaDraft.videoNeedsManaged")}</p>}
           {selectedPlatforms.includes("facebook") && automaticMedia && automaticMedia.kind !== "image" && <p role="status" className="text-xs text-amber-400">{t("customer.mediaDraft.facebookUnsupported")}</p>}
         </fieldset>
         {mediaMessage && <p role="status" className="text-sm">{mediaMessage}</p>}

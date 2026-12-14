@@ -33,7 +33,7 @@ const { transformPostText, generateWeeklyPlan } = await import("../src/lib/ai-en
 const { validateRuntimeConfig } = await import("../src/lib/runtime-config.ts");
 const { resolveFfmpegPath } = await import("../src/lib/ffmpeg-path.ts");
 const { issueTikTokCreatorProof, validateTikTokConsent } = await import("../src/lib/tiktok-post-options.ts");
-const { verifyTikTokMedia } = await import("../src/lib/tiktok-media.ts");
+const { tiktokMediaUrl, verifyTikTokMedia } = await import("../src/lib/tiktok-media.ts");
 process.env.APP_URL = "https://publishing.example.test";
 process.env.OPENAI_API_KEY = "isolated-openai-token";
 const originalFetch = globalThis.fetch;
@@ -54,6 +54,8 @@ let rejectYouTubeStatus = false;
 let transientYouTubeStatus = false;
 let youtubeUploads = 0;
 let expectedTikTokAi = false;
+let tiktokVideoSize = 0;
+let tiktokUploads = 0;
 let linkedinWrites = 0;
 let linkedinRecipe = "";
 const reply = (data, status = 200) => Response.json(data, { status });
@@ -116,18 +118,22 @@ globalThis.fetch = async (input, options = {}) => {
   if (url.pathname === "/v2/post/publish/creator_info/query/") return reply({ data: { creator_username: "verified-tiktok", creator_nickname: "Verified TikTok", privacy_level_options: ["SELF_ONLY"], comment_disabled: true, duet_disabled: true, stitch_disabled: true, max_video_post_duration_sec: 300 }, error: { code: "ok" } });
   if (url.pathname === "/v2/post/publish/video/init/") {
     assert.equal(body.post_info.privacy_level, "SELF_ONLY");
-    assert.equal(body.source_info.source, "PULL_FROM_URL");
-    const source = new URL(body.source_info.video_url);
-    assert.ok(verifyTikTokMedia(workspace.id, Number(source.pathname.split("/").at(-1)), Number(source.searchParams.get("expires")), source.searchParams.get("signature")));
-    const delivered = await tiktokMediaDownload(new Request(source), { params: Promise.resolve({ id: source.pathname.split("/").at(-1) }) });
-    assert.equal(delivered.status, 200);
-    assert.equal(delivered.headers.get("location"), null);
-    assert.equal(delivered.headers.get("content-type"), "video/mp4");
-    assert.ok((await delivered.arrayBuffer()).byteLength > 0);
+    // Videos are uploaded directly: pulling from a URL requires the domain to be verified with TikTok.
+    assert.equal(body.source_info.source, "FILE_UPLOAD");
+    assert.equal(body.source_info.video_url, undefined);
+    assert.ok(body.source_info.video_size > 0);
+    assert.deepEqual([body.source_info.chunk_size, body.source_info.total_chunk_count], [body.source_info.video_size, 1], "a small video is one whole chunk");
+    tiktokVideoSize = body.source_info.video_size;
     assert.equal(body.post_info.is_aigc, expectedTikTokAi);
     return reply({ data: { publish_id: "tiktok-operation", upload_url: "https://open-upload.tiktokapis.com/customer-upload" }, error: { code: "ok" } });
   }
-  if (url.hostname === "open-upload.tiktokapis.com") return new Response(null, { status: 201 });
+  if (url.hostname === "open-upload.tiktokapis.com") {
+    assert.equal(options.method, "PUT");
+    assert.equal(options.headers["Content-Range"], `bytes 0-${tiktokVideoSize - 1}/${tiktokVideoSize}`);
+    assert.equal(options.body.byteLength, tiktokVideoSize, "the whole video is sent");
+    tiktokUploads++;
+    return new Response(null, { status: 201 });
+  }
   if (url.pathname === "/v2/post/publish/status/fetch/") return reply({ data: { status: "PUBLISH_COMPLETE", publicaly_available_post_id: [] }, error: { code: "ok" } });
   throw new Error(`Unexpected external request: ${url.origin}${url.pathname}`);
 };
@@ -224,6 +230,14 @@ try {
   const [image] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "Image", url: "", ...storedImage });
   const [video] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "Video", url: "", ...storedVideo });
   const [tiktokVideo] = await db.insert(schema.mediaAssets, { workspaceId: workspace.id, brandId: brand.id, title: "TikTok video", url: "", ...storedTikTok });
+  // The signed delivery route (used for TikTok photos) serves stored media without redirects.
+  const signedSource = new URL(tiktokMediaUrl(workspace.id, tiktokVideo.id));
+  assert.ok(verifyTikTokMedia(workspace.id, tiktokVideo.id, Number(signedSource.searchParams.get("expires")), signedSource.searchParams.get("signature")));
+  const delivered = await tiktokMediaDownload(new Request(signedSource), { params: Promise.resolve({ id: String(tiktokVideo.id) }) });
+  assert.equal(delivered.status, 200);
+  assert.equal(delivered.headers.get("location"), null);
+  assert.equal(delivered.headers.get("content-type"), "video/mp4");
+  assert.ok((await delivered.arrayBuffer()).byteLength > 0);
   const downloadUrl = new URL(publishingMediaUrl(image.id, "jpeg"));
   const download = await mediaDownload(new Request(downloadUrl), { params: Promise.resolve({ id: String(image.id) }) });
   assert.equal(download.status, 200); assert.equal(download.headers.get("Content-Type"), "image/jpeg");
@@ -429,6 +443,7 @@ try {
   await db.update(schema.publishingJobs, { id: generatedTikTok.job.id }, { nextCheckAt: new Date(0) });
   await processDuePosts(workspace.id);
   assert.equal((await db.find(schema.publishingJobs, { id: generatedTikTok.job.id }))[0].status, "completed");
+  assert.ok(tiktokUploads >= 2, "each TikTok video was uploaded directly");
   expectedTikTokAi = false;
   const [secondTikTok] = await db.insert(schema.socialAccounts, { workspaceId: workspace.id, brandId: brand.id, platform: "tiktok", accountName: "Second TikTok", handle: "@second", status: "connected" });
   const [firstTikTokCredential] = await db.find(schema.socialCredentials, { workspaceId: workspace.id, socialAccountId: accountIds.tiktok });

@@ -12,7 +12,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { publishToCustomerAccount, verifyCustomerConnection, SocialProviderError } = await import("../src/lib/social-provider.ts");
+const { publishToCustomerAccount, tiktokChunks, verifyCustomerConnection, SocialProviderError } = await import("../src/lib/social-provider.ts");
 const { issueTikTokCreatorProof, validateTikTokConsent } = await import("../src/lib/tiktok-post-options.ts");
 const credentials = { accessToken: "test-access-token" };
 const post = { workspaceId: 1, baseContent: "Test", variants: {} };
@@ -30,13 +30,17 @@ globalThis.fetch = async (input, init) => {
   }
   if (publishRequests) {
     const url = new URL(String(input));
+    if (url.hostname === "open-upload.tiktokapis.com") {
+      publishRequests.push({ path: "upload", method: init.method, range: init.headers["Content-Range"], bytes: init.body.byteLength });
+      return new Response(null, { status: 201 });
+    }
     publishRequests.push({ path: url.pathname, body: JSON.parse(init.body || "{}") });
     if (url.pathname === "/v2/post/publish/creator_info/query/") return Response.json({ error: { code: "ok" }, data: {
       creator_username: "creator", creator_nickname: "Creator", privacy_level_options: ["SELF_ONLY"],
       comment_disabled: creatorCommentDisabled, duet_disabled: false, stitch_disabled: false, max_video_post_duration_sec: 300,
     } });
     if (interruptInit) throw new Error("Connection interrupted after submission");
-    return Response.json({ error: { code: "ok" }, data: { publish_id: "new-operation" } });
+    return Response.json({ error: { code: "ok" }, data: { publish_id: "new-operation", upload_url: "https://open-upload.tiktokapis.com/video/?upload_id=1" } });
   }
   assert.equal(new URL(String(input)).pathname, "/v2/post/publish/status/fetch/");
   assert.deepEqual(JSON.parse(init.body), { publish_id: "operation" });
@@ -107,7 +111,7 @@ test("Upload-only managed connections can be reverified without direct-post perm
   } finally { verifyUploadOnly = false; }
 });
 
-test("Direct Post rechecks creator choices and submits a signed nonredirecting video URL", async () => {
+test("Direct Post rechecks creator choices and uploads the video file itself", async () => {
   const post = consentedPost("direct");
   publishRequests = [];
   const checkpoints = [];
@@ -116,12 +120,15 @@ test("Direct Post rechecks creator choices and submits a signed nonredirecting v
     assert.equal(result.status, "processing");
     assert.equal(result.state.stage, "tiktok-pull");
     assert.equal(checkpoints[0].id, "new-operation");
-    assert.deepEqual(publishRequests.map(call => call.path), ["/v2/post/publish/creator_info/query/", "/v2/post/publish/video/init/"]);
+    assert.deepEqual(publishRequests.map(call => call.path), ["/v2/post/publish/creator_info/query/", "/v2/post/publish/video/init/", "upload"]);
     const { post_info: info, source_info: source } = publishRequests[1].body;
     assert.equal(info.privacy_level, "SELF_ONLY");
     assert.equal(info.disable_comment, true);
-    assert.equal(source.source, "PULL_FROM_URL");
-    assert.equal(new URL(source.video_url).pathname, "/api/media/tiktok/8");
+    // A URL would have to be on a domain verified with TikTok (url_ownership_unverified otherwise).
+    assert.equal(source.source, "FILE_UPLOAD");
+    assert.equal(source.video_url, undefined);
+    assert.deepEqual([source.chunk_size, source.total_chunk_count], [source.video_size, 1]);
+    assert.deepEqual(publishRequests[2], { path: "upload", method: "PUT", range: `bytes 0-${source.video_size - 1}/${source.video_size}`, bytes: source.video_size });
   } finally { publishRequests = undefined; }
 });
 
@@ -137,7 +144,7 @@ test("Direct Post sends a video without a caption when the user leaves it blank"
   } finally { publishRequests = undefined; }
 });
 
-test("Draft upload uses inbox PULL_FROM_URL and requires a confirmed upload grant", async () => {
+test("Draft upload sends the file to the inbox and requires a confirmed upload grant", async () => {
   const post = consentedPost("inbox");
   publishRequests = [];
   try {
@@ -147,7 +154,8 @@ test("Draft upload uses inbox PULL_FROM_URL and requires a confirmed upload gran
     assert.equal(result.state.stage, "tiktok-inbox");
     assert.equal(publishRequests[0].path, "/v2/post/publish/inbox/video/init/");
     assert.deepEqual(Object.keys(publishRequests[0].body), ["source_info"]);
-    assert.equal(publishRequests[0].body.source_info.source, "PULL_FROM_URL");
+    assert.equal(publishRequests[0].body.source_info.source, "FILE_UPLOAD");
+    assert.equal(publishRequests[1].path, "upload");
   } finally { publishRequests = undefined; }
 });
 
@@ -233,6 +241,13 @@ test("Creator restrictions changed after consent prevent a Direct Post", async (
     await assert.rejects(() => publishToCustomerAccount("tiktok", { ...credentials, accountId: "creator", grantedScopes: ["video.publish"] }, post, [video], async () => {}, undefined, { id: 7 }), /settings changed/);
     assert.deepEqual(publishRequests.map(call => call.path), ["/v2/post/publish/creator_info/query/"]);
   } finally { publishRequests = undefined; creatorCommentDisabled = false; }
+});
+
+test("TikTok chunk plan: whole uploads up to 64 MB, then 10 MB chunks with the last one taking the rest", () => {
+  const MB = 1024 * 1024;
+  assert.deepEqual(tiktokChunks(3 * MB), { video_size: 3 * MB, chunk_size: 3 * MB, total_chunk_count: 1 });
+  assert.deepEqual(tiktokChunks(64 * MB), { video_size: 64 * MB, chunk_size: 64 * MB, total_chunk_count: 1 });
+  assert.deepEqual(tiktokChunks(95 * MB), { video_size: 95 * MB, chunk_size: 10 * MB, total_chunk_count: 9 });
 });
 
 process.on("exit", () => { globalThis.fetch = originalFetch; });

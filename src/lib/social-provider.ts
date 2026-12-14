@@ -241,6 +241,31 @@ async function tiktokMediaBytes(asset: MediaAssetsDocument) {
     throw error;
   }
 }
+/** TikTok chunk rules: chunks of 5 to 64 MB, a whole upload up to 64 MB, the last chunk absorbing the remainder. */
+const TIKTOK_WHOLE_UPLOAD = 64 * 1024 * 1024;
+const TIKTOK_CHUNK = 10 * 1024 * 1024;
+export function tiktokChunks(size: number) {
+  const chunkSize = size <= TIKTOK_WHOLE_UPLOAD ? size : TIKTOK_CHUNK;
+  return { video_size: size, chunk_size: chunkSize, total_chunk_count: Math.max(1, Math.floor(size / chunkSize)) };
+}
+async function uploadTikTokVideo(uploadUrl: string | undefined, bytes: Buffer) {
+  let url: URL;
+  try { url = new URL(uploadUrl ?? ""); } catch { throw new SocialProviderError("TikTok returned no upload address. Try again.", 502); }
+  if (url.protocol !== "https:" || !/(^|\.)tiktokapis\.com$/i.test(url.hostname)) throw new SocialProviderError("TikTok returned an unexpected upload address.", 502);
+  const { chunk_size: chunkSize, total_chunk_count: count } = tiktokChunks(bytes.length);
+  for (let index = 0; index < count; index++) {
+    const start = index * chunkSize;
+    const end = index === count - 1 ? bytes.length - 1 : start + chunkSize - 1;
+    let response: Response;
+    try {
+      response = await fetch(url, { method: "PUT", redirect: "error", signal: AbortSignal.timeout(120000), body: new Uint8Array(bytes.subarray(start, end + 1)),
+        headers: { "Content-Type": "video/mp4", "Content-Length": String(end - start + 1), "Content-Range": `bytes ${start}-${end}/${bytes.length}` } });
+    } catch {
+      throw new SocialProviderError("The TikTok video upload was interrupted. Try again.", 503);
+    }
+    if (![200, 201, 206].includes(response.status)) throw new SocialProviderError(`TikTok rejected the video upload (HTTP ${response.status}). Try again.`, response.status >= 500 ? 503 : 502);
+  }
+}
 const processing = (state: ProviderState): ProviderResult => ({ status: "processing", state });
 const completed = (id: string | null): ProviderResult => ({ status: "completed", id });
 const instagramBase = (credentials: CustomerCredentials) => `https://${credentials.instagramLogin === "unified" ? "graph.facebook.com" : "graph.instagram.com"}/${graphVersion(credentials)}`;
@@ -331,8 +356,9 @@ async function publishTikTok(credentials: CustomerCredentials, post: PostsDocume
   if (media.some(asset => asset.generationStatus !== "ready" || !asset.storageKey)) throw new SocialProviderError("Only completed, stored media may be published.");
   if (options.mode === "direct" && media.some(asset => asset.generationStartedAt) && !options.aiGenerated) throw new SocialProviderError("Declare AI-generated content before publishing this generated media to TikTok.");
   let duration: number | undefined;
+  let videoBytes: Buffer | null = null;
   if (video) {
-    const bytes = await tiktokMediaBytes(media[0]);
+    const bytes = videoBytes = await tiktokMediaBytes(media[0]);
     try { duration = await tiktokVideoDuration(bytes); }
     catch { throw new SocialProviderError("Cannot verify the TikTok video duration. Check FFmpeg and use a valid MP4."); }
     if (options.mode === "inbox" && duration > 600) throw new SocialProviderError("TikTok draft videos must not exceed ten minutes.");
@@ -362,11 +388,12 @@ async function publishTikTok(credentials: CustomerCredentials, post: PostsDocume
     brand_content_toggle: options.brandContent, brand_organic_toggle: options.brandOrganic,
     ...(video ? { ...(text.trim() ? { title: text } : {}), disable_duet: !options.allowDuet, disable_stitch: !options.allowStitch, is_aigc: options.aiGenerated } : {}),
   } : {};
+  // Videos are uploaded directly: TikTok only pulls media from URLs on domains verified in its developer portal, which
+  // fails on any other environment with url_ownership_unverified. Photos can only be pulled from a URL.
   let source;
-  try {
-    source = video
-      ? { source: "PULL_FROM_URL", video_url: tiktokMediaUrl(post.workspaceId, media[0].id) }
-      : { source: "PULL_FROM_URL", photo_images: media.map(asset => tiktokMediaUrl(post.workspaceId, asset.id)), photo_cover_index: 0 };
+  if (videoBytes) source = { source: "FILE_UPLOAD", ...tiktokChunks(videoBytes.length) };
+  else try {
+    source = { source: "PULL_FROM_URL", photo_images: media.map(asset => tiktokMediaUrl(post.workspaceId, asset.id)), photo_cover_index: 0 };
   } catch {
     throw new SocialProviderError("Configure a public HTTPS APP_URL and encryption secret for TikTok media delivery.", 503);
   }
@@ -375,7 +402,9 @@ async function publishTikTok(credentials: CustomerCredentials, post: PostsDocume
     media_type: "PHOTO", post_mode: options.mode === "direct" ? "DIRECT_POST" : "MEDIA_UPLOAD",
     post_info: { title: post.title, description: text, ...postInfo }, source_info: source, is_aigc: options.aiGenerated,
   };
-  const initialized = await tiktok(path, credentials, z.object({ publish_id: z.string().min(1).max(64) }), body);
+  const initialized = await tiktok(path, credentials, z.object({ publish_id: z.string().min(1).max(64), upload_url: z.string().optional() }), body);
+  // Nothing is posted until the upload completes, so an interrupted upload leaves no TikTok post behind to duplicate.
+  if (videoBytes) await uploadTikTokVideo(initialized.upload_url, videoBytes);
   const state: ProviderState = { stage: options.mode === "inbox" ? "tiktok-inbox" : "tiktok-pull", id: initialized.publish_id, createdAt: Date.now() };
   await checkpoint(state);
   return processing(state);

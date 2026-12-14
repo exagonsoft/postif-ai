@@ -5,6 +5,7 @@ import { creditPackOrders } from "@/db/payment-schema";
 import { billingSubscriptions } from "@/db/billing-schema";
 import { configuredImageQuality } from "./openai-background-images";
 import { WorkflowError } from "./post-policy";
+import { PRODUCT_RESEARCH_OPERATION } from "./product-research";
 import { currentLedgers } from "./payments/ledger";
 import { sendMail, renderMail } from "./mailer";
 
@@ -13,11 +14,15 @@ import { sendMail, renderMail } from "./mailer";
  * rate (about 70% input, 30% output). Images include the response model that orchestrates them. Review these
  * when provider prices or the configured models change.
  */
-const TEXT_USD_PER_MILLION: [RegExp, number][] = [[/^gpt-4o-mini/, 0.3], [/^gpt-4o/, 5], [/^gpt-5\.\d+-(mini|nano)/, 1], [/^gpt-5/, 6]];
+const TEXT_USD_PER_MILLION: [RegExp, number][] = [[/^gpt-4o-mini/, 0.3], [/^gpt-4o/, 5], [/^gpt-4\.1-(mini|nano)/, 0.8], [/^gpt-4\.1/, 3.8], [/^gpt-5\.\d+-(mini|nano)/, 1], [/^gpt-5/, 6]];
 const UNKNOWN_TEXT_USD_PER_MILLION = 15;
 const IMAGE_USD: Record<string, number> = { low: 0.04, medium: 0.07, high: 0.1 };
-/** Runway gen4.5, 5 seconds at 12 credits per second; GIFs are made from the same video. */
+/** Runway gen4.5 text-to-video, 5 seconds at 12 credits per second; GIFs are made from the same video. The most a clip can cost. */
 const VIDEO_USD = 0.6;
+/** Runway gen4_turbo image-to-video, 5 seconds at 5 credits per second. Its keyframe image is counted as an OpenAI image. */
+const KEYFRAME_VIDEO_USD = 0.25;
+/** OpenAI web search tool call made by product research before a video (tokens are counted as text). */
+const WEB_SEARCH_USD = 0.01;
 const RUNWAY_USD_PER_CREDIT = 0.01;
 /** The most a managed credit can cost us (video); every operation charges at least its cost at this rate. */
 export const MAX_USD_PER_CREDIT = 0.005;
@@ -41,16 +46,18 @@ function requireOperator(actor: Actor) {
 }
 
 /** Estimated provider cost of managed AI since `since`, overall and per workspace. */
-async function managedCosts(since: Date) {
+export async function managedCosts(since: Date) {
   const [text, media, credits] = await Promise.all([
-    db.aggregate<{ _id: { workspaceId: number; model: string }; tokens: number; requests: number }>(aiUsageRecords, [
+    db.aggregate<{ _id: { workspaceId: number; model: string }; tokens: number; requests: number; searches?: number }>(aiUsageRecords, [
       // Managed images are also recorded as openai_live; they are counted from media assets below.
       { $match: { billingMode: "managed", executionSource: "openai_live", model: { $not: /^gpt-image/ }, createdAt: { $gte: since } } },
-      { $group: { _id: { workspaceId: "$workspaceId", model: "$model" }, tokens: { $sum: "$tokensEstimate" }, requests: { $sum: 1 } } },
+      { $group: { _id: { workspaceId: "$workspaceId", model: "$model" }, tokens: { $sum: "$tokensEstimate" }, requests: { $sum: 1 },
+        searches: { $sum: { $cond: [{ $eq: ["$operation", PRODUCT_RESEARCH_OPERATION] }, 1, 0] } } } },
     ]),
-    db.aggregate<{ _id: { workspaceId: number; type: string }; count: number }>(mediaAssets, [
-      { $match: { generationCredits: { $gt: 0 }, generationStartedAt: { $gte: since }, generationStatus: { $in: ["processing", "completed"] } } },
-      { $group: { _id: { workspaceId: "$workspaceId", type: "$assetType" }, count: { $sum: 1 } } },
+    db.aggregate<{ _id: { workspaceId: number; type: string; keyframe?: boolean }; count: number; seconds?: number }>(mediaAssets, [
+      // Finished media is "ready"; media still being generated has already been sent to the provider.
+      { $match: { generationCredits: { $gt: 0 }, generationStartedAt: { $gte: since }, generationStatus: { $in: ["processing", "ready"] } } },
+      { $group: { _id: { workspaceId: "$workspaceId", type: "$assetType", keyframe: { $toBool: { $ifNull: ["$keyframeJobId", false] } } }, count: { $sum: 1 }, seconds: { $sum: { $ifNull: ["$durationSeconds", 5] } } } },
     ]),
     db.aggregate<{ _id: number; credits: number }>(aiUsageRecords, [
       { $match: { billingMode: "managed", createdAt: { $gte: since }, executionSource: { $nin: NOT_USAGE } } },
@@ -61,15 +68,18 @@ async function managedCosts(since: Date) {
   const entry = (id: number) => perWorkspace.get(id) ?? perWorkspace.set(id, { text: 0, image: 0, video: 0, credits: 0, requests: 0 }).get(id)!;
   const totals = { text: 0, image: 0, video: 0, credits: 0, textRequests: 0, images: 0, videos: 0 };
   for (const row of text) {
-    const cost = (row.tokens / 1e6) * textUsdPerMillion(row._id.model);
+    const cost = (row.tokens / 1e6) * textUsdPerMillion(row._id.model) + (row.searches ?? 0) * WEB_SEARCH_USD;
     entry(row._id.workspaceId).text += cost; entry(row._id.workspaceId).requests += row.requests;
     totals.text += cost; totals.textRequests += row.requests;
   }
   for (const row of media) {
     const isImage = row._id.type === "image";
-    const cost = row.count * (isImage ? imageUsd() : VIDEO_USD);
+    // Video prices are per 5-second clip; longer clips cost proportionally more.
+    const cost = isImage ? row.count * imageUsd() : ((row.seconds ?? row.count * 5) / 5) * (row._id.keyframe ? KEYFRAME_VIDEO_USD : VIDEO_USD);
     entry(row._id.workspaceId)[isImage ? "image" : "video"] += cost;
     if (isImage) { totals.image += cost; totals.images += row.count; } else { totals.video += cost; totals.videos += row.count; }
+    // An image-first video also drew one OpenAI keyframe image.
+    if (!isImage && row._id.keyframe) { const keyframes = row.count * imageUsd(); entry(row._id.workspaceId).image += keyframes; totals.image += keyframes; }
   }
   for (const row of credits) { entry(row._id).credits += row.credits; totals.credits += row.credits; }
   return { totals, perWorkspace };

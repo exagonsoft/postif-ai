@@ -67,6 +67,17 @@ try {
       if (kind !== "none") {
         await act(async () => document.querySelector(`input[name="automatic-media-kind"][value="${kind}"]`).click());
         assert.ok(document.querySelector(`input[name="studio-generation-media"]:checked`).parentElement.textContent.includes(translations.en[`customer.text.${kind === "image" ? "286" : kind === "video" ? "287" : "288"}`]));
+        // The creative brief and, for video, the chosen length travel with the media request.
+        const briefLabel = [...document.querySelectorAll("label")].find(label => label.textContent.trim() === translations.en["customer.text.413"]);
+        const briefField = briefLabel.parentElement.querySelector("textarea");
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value").set.call(briefField, "Chaotic browser tabs become an ordered space. No people.");
+          briefField.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        });
+        if (kind === "video") {
+          assert.equal(document.querySelectorAll("input[name=automatic-media-duration]").length, 2, "The scheduling selector also offers the length");
+          await act(async () => document.querySelector("input[name=studio-video-duration][data-duration=\"10\"]").click());
+        } else assert.equal(document.querySelector("input[name=studio-video-duration]"), null, "Only video has a length");
       }
       const publishNow = [...document.querySelectorAll("button")].find(button => button.textContent.trim() === translations.en["customer.text.478"]);
       assert.ok(publishNow && !publishNow.disabled, `${kind}: immediate publishing is not hidden behind automatic media settings`);
@@ -80,12 +91,20 @@ try {
       } else {
         assert.ok(calls.some(call => call.url.includes(`kind=${kind}`)), `${kind}: preflight`);
         assert.equal(mediaCall.body.automaticMedia.kind, kind);
+        assert.equal(mediaCall.body.automaticMedia.brief, "Chaotic browser tabs become an ordered space. No people.", `${kind}: the creative brief reaches the media`);
+        assert.equal(mediaCall.body.automaticMedia.duration, kind === "video" ? 10 : undefined);
+        if (kind === "video") assert.ok(calls.some(call => call.url.includes("duration=10")), "The preflight checks the 10-second price");
         assert.equal(mediaCall.body.mediaLanguage, calls.find(call => call.url === "/api/ai/generate").body.language);
         assert.equal(mediaCall.body.action, "create_media_draft");
         assert.ok(mediaCall.key, "Media draft request is idempotent");
         assert.equal(mediaCall.body.baseContent, "Generated copy");
         assert.ok(document.body.textContent.includes(translations.en["customer.mediaDraft.ready"]));
         assert.ok(document.querySelector(kind === "video" ? "video" : 'img[alt="Generated"]'), "Attached media is visible in the preview");
+        if (kind === "video") {
+          assert.ok(document.querySelector("[data-attachment=\"42\"]"), "The generated video is listed as an attachment");
+          await act(async () => document.querySelector(`[data-attachment="42"] button[aria-label="${translations.en["customer.mediaDraft.remove"]}"]`).click());
+          assert.equal(document.querySelector("[data-attachment]"), null, "Attached media can be removed from the post");
+        }
         if (kind === "image") {
           await act(async () => document.querySelector('img[alt="Generated"]').dispatchEvent(new dom.window.Event("error")));
           assert.ok(document.body.textContent.includes(translations.en["customer.mediaDraft.previewFailed"]), "Preview errors are visible");
@@ -112,6 +131,19 @@ try {
     assert.deepEqual(kinds.map(input => input.disabled), [false, false, true, true], "Video and GIF cannot be requested where they cannot be generated");
     assert.ok(document.querySelector("[data-video-unavailable]")?.textContent.includes(translations.en["customer.mediaDraft.videoNeedsManaged"]));
   } finally { await act(async () => byokRoot.unmount()); }
+  // A generation started before a reload is picked up again; its media belongs to that saved draft, not to the editor.
+  const resumedRoot = createRoot(document.getElementById("root"));
+  try {
+    const before = calls.length;
+    await act(async () => resumedRoot.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(ToastProvider, null, createElement(ContentStudioClient, {
+      brands: [{ id: 3, name: "Brand", tone: "Professional", targetAudience: "", suggestedHashtags: [] }],
+      defaultBrandId: 3, isTeamWorkspace: false, memberRole: "owner", pendingMediaDraft: { postId: 12, assetId: 42, title: "Earlier post" },
+    })))));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    assert.ok(calls.slice(before).some(call => call.body?.action === "advance_media_draft" && call.body.postId === 12), "The Studio resumes the pending generation");
+    assert.ok(document.body.textContent.includes(translations.en["customer.mediaDraft.resumedReady"].replace("{title}", "Earlier post")));
+    assert.equal(document.querySelector('[data-attachment="42"]'), null, "The resumed media is not mixed into the current editor");
+  } finally { await act(async () => resumedRoot.unmount()); }
   currentKind = "video";
   const tiktokRoot = createRoot(document.getElementById("root"));
   try {

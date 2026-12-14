@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Building2, ChevronDown, Globe, Lightbulb, Loader2, MessageSquareQuote, Package, Plus, RefreshCw, Target, Trash2, Users, X } from "lucide-react";
 import { useAppLanguage } from "@/i18n/provider";
+import { LogoPicker } from "./LogoPicker";
 import { BRAND_TONES, MARKETING_GOALS } from "@/lib/brand-profile-options";
 import {
   OFFERING_STATUSES, STRATEGY_PLATFORMS, type BrandFact, type BrandIntelligence, type BrandOffering, type BrandSection, type BrandSource,
@@ -125,6 +126,7 @@ function OfferingCard({ offering, onChange, onRemove }: { offering: BrandOfferin
     <label className={`${labelClass} mt-2`}>{t("brandIntel.offering.description")}
       <textarea rows={2} value={offering.description} maxLength={600} onChange={event => set({ description: event.target.value })} className={inputClass} />
     </label>
+    <LogoPicker label={t("brandIntel.logo.product")} value={offering.logoMediaId} onChange={logoMediaId => set({ logoMediaId })} />
     <div className="mt-2"><More>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className={labelClass}>{t("brandIntel.offering.category")}<input value={offering.category} maxLength={120} onChange={event => set({ category: event.target.value })} className={inputClass} /></label>
@@ -179,6 +181,7 @@ export function BrandIntelligenceEditor({ value, onChange, onRegenerate, regener
 
     <Section id="identity" icon={Building2} title={t("brandIntel.section.identity")} summary={[identity.primaryIndustry.value, identity.businessModel.value].filter(Boolean).join(" · ")} {...sectionProps("identity")}>
       <FactField label={t("brandIntel.identity.summary")} fact={identity.summary} multiline onChange={summary => setIdentity({ summary })} />
+      <LogoPicker label={t("brandIntel.logo.brand")} value={identity.logoMediaId} onChange={logoMediaId => setIdentity({ logoMediaId })} />
       <div className="grid gap-3 sm:grid-cols-2">
         <FactField label={t("brandIntel.identity.primaryIndustry")} fact={identity.primaryIndustry} onChange={primaryIndustry => setIdentity({ primaryIndustry })} />
         <FactField label={t("brandIntel.identity.businessModel")} fact={identity.businessModel} onChange={businessModel => setIdentity({ businessModel })} />

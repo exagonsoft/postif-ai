@@ -241,7 +241,7 @@ export interface PostsDocument {
   approvedAt: Date | null;
   approvedBy: number | null;
   notifyOnPublish: boolean;
-  automaticMedia: { kind: "image" | "video" | "gif" } | null;
+  automaticMedia: { kind: "image" | "video" | "gif"; brief?: string; duration?: 5 | 10; offeringId?: string; cta?: string; endCard?: boolean } | null;
   mediaLanguage?: import("@/lib/brand-media-brief").MediaLanguage;
   automaticMediaId: number | null;
   idempotencyKey: string | null;
@@ -352,6 +352,23 @@ export interface MediaAssetsDocument {
   generationError: string | null;
   generationCredits: number;
   generationStartedAt: Date | null;
+  /** For video and GIF: the shot description sent to the video model, written by the direction step. */
+  providerPrompt?: string | null;
+  /** Image-first video: the still first frame the image model draws, its OpenAI response ID, and when the clip was sent to the video model. */
+  keyframePrompt?: string | null;
+  keyframeJobId?: string | null;
+  videoSubmitStartedAt?: Date | null;
+  /** Video length in seconds sent to the video model (5 when missing). */
+  durationSeconds?: number | null;
+  /** Facts about the promoted product (its page or a web search) given to the director, and where they came from. */
+  productFacts?: string | null;
+  researchSource?: string | null;
+  productImages?: { url: string; alt: string }[] | null;
+  productLogoUrl?: string | null;
+  productFrameUrl?: string | null;
+  motionPrompt?: string | null;
+  /** Closing card composed onto the video: logo, name, call to action and link. */
+  endCard?: import("@/lib/media-card").EndCard | null;
   tags: string[];
   altText: string;
   brandPreset: string;
@@ -365,7 +382,7 @@ export const mediaAssets = defineCollection<MediaAssetsDocument>("media_assets",
   unique: ["id"],
   indexes: [{"workspaceId":1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"}],
-  validator: {"bsonType":"object","required":["id","workspaceId","brandId","title","prompt","assetType","aspectRatio","url","storageKey","mimeType","generationStatus","providerJobId","generationError","generationCredits","generationStartedAt","tags","altText","brandPreset","isSampleData","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"prompt":{"bsonType":"string"},"assetType":{"bsonType":"string"},"aspectRatio":{"bsonType":"string"},"url":{"bsonType":"string"},"storageKey":{"bsonType":["string","null"]},"mimeType":{"bsonType":["string","null"]},"generationStatus":{"bsonType":"string"},"providerJobId":{"bsonType":["string","null"]},"generationError":{"bsonType":["string","null"]},"generationCredits":{"bsonType":["int","long","double"]},"generationStartedAt":{"bsonType":["date","null"]},"tags":{"bsonType":"array"},"altText":{"bsonType":"string"},"brandPreset":{"bsonType":"string"},"isSampleData":{"bsonType":"bool"},"createdAt":{"bsonType":"date"}}},
+  validator: {"bsonType":"object","required":["id","workspaceId","brandId","title","prompt","assetType","aspectRatio","url","storageKey","mimeType","generationStatus","providerJobId","generationError","generationCredits","generationStartedAt","tags","altText","brandPreset","isSampleData","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"prompt":{"bsonType":"string"},"assetType":{"bsonType":"string"},"aspectRatio":{"bsonType":"string"},"url":{"bsonType":"string"},"storageKey":{"bsonType":["string","null"]},"mimeType":{"bsonType":["string","null"]},"generationStatus":{"bsonType":"string"},"providerJobId":{"bsonType":["string","null"]},"generationError":{"bsonType":["string","null"]},"generationCredits":{"bsonType":["int","long","double"]},"generationStartedAt":{"bsonType":["date","null"]},"providerPrompt":{"bsonType":["string","null"]},"keyframePrompt":{"bsonType":["string","null"]},"keyframeJobId":{"bsonType":["string","null"]},"videoSubmitStartedAt":{"bsonType":["date","null"]},"durationSeconds":{"bsonType":["int","long","double","null"]},"productFacts":{"bsonType":["string","null"]},"researchSource":{"bsonType":["string","null"]},"productImages":{"bsonType":["array","null"]},"productLogoUrl":{"bsonType":["string","null"]},"productFrameUrl":{"bsonType":["string","null"]},"motionPrompt":{"bsonType":["string","null"]},"endCard":{"bsonType":["object","null"]},"tags":{"bsonType":"array"},"altText":{"bsonType":"string"},"brandPreset":{"bsonType":"string"},"isSampleData":{"bsonType":"bool"},"createdAt":{"bsonType":"date"}}},
 });
 
 export interface AgentConfigurationsDocument {

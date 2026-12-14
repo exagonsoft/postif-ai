@@ -19,11 +19,15 @@ export interface BrandFact { value: string; source: BrandSource }
 export interface BrandOffering {
   id: string; name: string; description: string; category: string; url: string; audience: string;
   valueProposition: string; benefits: string[]; status: OfferingStatus; source: BrandSource; sourceUrls: string[];
+  /** A library image of the product's logo, shown on the closing card of its videos. */
+  logoMediaId?: number | null;
 }
 export interface BrandIdentity {
   summary: BrandFact; primaryIndustry: BrandFact; secondaryIndustries: string[]; businessModel: BrandFact;
   productCategories: string[]; customerSegments: string[]; positioning: BrandFact; valueProposition: BrandFact;
   mission: BrandFact; vision: BrandFact; differentiators: BrandFact[];
+  /** A library image of the brand logo: the closing card uses it when the product has none. */
+  logoMediaId?: number | null;
 }
 export interface BrandPersona { name: string; description: string; painPoints: string[]; motivations: string[] }
 export interface BrandAudience {
@@ -65,17 +69,18 @@ const fact = (max: number) => z.unknown().optional().transform((value): BrandFac
   const object = value && typeof value === "object" ? value as Record<string, unknown> : {};
   return { value: text(max).parse(object.value), source: source.parse(object.source) };
 });
+const mediaId = z.unknown().optional().transform(value => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null);
 const object = <T extends z.ZodRawShape>(shape: T) => z.unknown().optional().transform(value => z.object(shape).parse(value && typeof value === "object" && !Array.isArray(value) ? value : {}));
 
 const offering = z.object({
   id: text(40), name: text(120), description: text(600), category: text(120), url: text(500), audience: text(300),
   valueProposition: text(400), benefits: list(6, 200), status: z.unknown().optional().transform(value => (OFFERING_STATUSES as readonly unknown[]).includes(value) ? value as OfferingStatus : "unknown"),
-  source, sourceUrls: list(5, 500),
+  source, sourceUrls: list(5, 500), logoMediaId: mediaId,
 }).refine(item => item.name.length > 0);
 export const identitySchema = object({
   summary: fact(1200), primaryIndustry: fact(120), secondaryIndustries: list(6, 80), businessModel: fact(300),
   productCategories: list(8, 80), customerSegments: list(8, 120), positioning: fact(500), valueProposition: fact(500),
-  mission: fact(500), vision: fact(500), differentiators: records(fact(300), 6),
+  mission: fact(500), vision: fact(500), differentiators: records(fact(300), 6), logoMediaId: mediaId,
 });
 export const offeringsSchema = records(offering, 12);
 export const audienceSchema = object({
@@ -221,15 +226,20 @@ export function groundBrandIntelligence(profile: BrandIntelligence, context: Evi
 // and offerings the customer added or confirmed.
 export function mergeSection<S extends BrandSection>(current: BrandIntelligence, section: S, generated: BrandIntelligence[S]): BrandIntelligence {
   const edited = current.edited.filter(item => item !== section);
+  // Logos are chosen by the customer, never generated: a regenerated section keeps them.
+  if (section === "identity") return { ...current, identity: { ...(generated as BrandIdentity), logoMediaId: current.identity.logoMediaId ?? null }, edited };
   if (section !== "offerings") return { ...current, [section]: generated, edited };
   const keep = current.offerings.filter(item => item.source === "user");
   const names = new Set(keep.map(item => normalize(item.name)));
-  return { ...current, offerings: [...keep, ...(generated as BrandOffering[]).filter(item => !names.has(normalize(item.name)))].slice(0, 12), edited };
+  const logos = new Map(current.offerings.filter(item => item.logoMediaId).map(item => [normalize(item.name), item.logoMediaId]));
+  const fresh = (generated as BrandOffering[]).filter(item => !names.has(normalize(item.name))).map(item => ({ ...item, logoMediaId: item.logoMediaId ?? logos.get(normalize(item.name)) ?? null }));
+  return { ...current, offerings: [...keep, ...fresh].slice(0, 12), edited };
 }
 export function mergeAnalysis(current: BrandIntelligence | null, fresh: BrandIntelligence): BrandIntelligence {
   if (!current) return fresh;
   let merged: BrandIntelligence = { ...fresh, edited: current.edited };
   for (const section of current.edited) merged = { ...merged, [section]: current[section] };
+  if (!current.edited.includes("identity")) merged = { ...merged, identity: { ...merged.identity, logoMediaId: current.identity.logoMediaId ?? null } };
   if (!current.edited.includes("offerings")) merged = { ...mergeSection({ ...merged, offerings: current.offerings }, "offerings", fresh.offerings), edited: current.edited };
   return merged;
 }

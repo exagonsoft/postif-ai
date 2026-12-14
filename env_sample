@@ -36,6 +36,8 @@ OPENAI_API_KEY=
 # Text-capable orchestrator for durable background image-generation responses.
 # OPENAI_IMAGE_RESPONSE_MODEL=gpt-5.2
 RUNWAY_API_KEY=
+# Video: gen4.5 (default) is text-to-video (~USD 0.60 per 5 s); gen4_turbo animates an AI keyframe image (~USD 0.32 per 5 s, needs OPENAI_API_KEY).
+# RUNWAY_VIDEO_MODEL=gen4.5
 # FFmpeg is required for GIF generation and PNG/WebP-to-JPEG conversion for Instagram.
 # FFMPEG_PATH=
 

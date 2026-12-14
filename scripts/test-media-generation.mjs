@@ -15,6 +15,8 @@ config({ path: ".env.local", quiet: true });
 if (process.env.TEST_STORAGE_PROVIDER === "s3") await import("./fixtures/mock-s3.mjs");
 process.env.OPENAI_API_KEY = "test-image-key";
 process.env.RUNWAY_API_KEY = "test-video-key";
+// Most checks use text-to-video; the image-first pipeline (the default) has its own section at the end.
+process.env.RUNWAY_VIDEO_MODEL = "gen4.5";
 process.env.FFMPEG_PATH ||= "ffmpeg";
 registerHooks({
   resolve(specifier, context, next) {
@@ -56,18 +58,45 @@ let imageCalls = 0;
 let videoCalls = 0;
 let failImage = false;
 let imageOutput = png;
+let directionCalls = 0;
+let failDirection = false;
+const videoPrompts = [];
+const videoDurations = [];
+const directionRequests = [];
+const searches = [];
+const SEARCH_FACTS = "Pinity is a web app that saves and organizes browser tabs and links into visual boards.";
+const animateBodies = [];
+let lastImageBody = null;
+const KEYFRAME = "Medium close-up photograph of a young woman in a cyan sweater at a sunlit wooden desk, smiling at a laptop, violet notebook beside her.";
+const MOTION = "Slow push-in while she leans back and smiles, sunlight shifting softly across the desk.";
+const DIRECTED = "Slow dolly forward: a quiet green valley at dawn. Soft white clouds drift across the hills while light spreads over the grass. Warm golden light, calm mood, cinematic natural style.";
 let mockVideoBytes = Buffer.from("000000186674797069736f6d00000000", "hex");
 globalThis.fetch = async (input, options) => {
   const url = String(input);
+  if (url === "https://api.openai.com/v1/responses" && JSON.parse(options.body).tools?.[0]?.type === "web_search") {
+    searches.push(JSON.parse(options.body));
+    return Response.json({ output: [{ type: "web_search_call" }, { type: "message", content: [{ type: "output_text", text: SEARCH_FACTS }] }], usage: { total_tokens: 900 } });
+  }
   if (url === "https://api.openai.com/v1/responses") {
     imageCalls++; assert.equal(new Headers(options.headers).get("authorization"), "Bearer test-image-key");
     const body = JSON.parse(options.body);
+    lastImageBody = body;
     assert.equal(body.background, true);
     assert.equal(body.store, true);
     return failImage ? new Response(null, { status: 500 }) : Response.json({ id: `resp_image${imageCalls}`, status: "queued" });
   }
   if (/^https:\/\/api\.openai\.com\/v1\/responses\/resp_image\d+$/.test(url)) return Response.json({ id: url.split("/").pop(), status: "completed", output: [{ type: "image_generation_call", result: imageOutput }] });
-  if (url === "https://api.dev.runwayml.com/v1/text_to_video") { videoCalls++; return Response.json({ id: "test-video-task" }); }
+  if (url === "https://api.openai.com/v1/chat/completions") {
+    directionCalls++;
+    const body = JSON.parse(options.body);
+    assert.match(body.messages[0].content, /one continuous take/i, "The first layer asks for a single filmable take");
+    assert.match(body.messages[0].content, /follow it faithfully/i, "The first layer keeps the user's request");
+    directionRequests.push(JSON.parse(body.messages[1].content));
+    if (failDirection) return new Response(null, { status: 401 });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ scene: DIRECTED, keyframe: KEYFRAME, motion: MOTION, altText: "Nubes sobre un valle verde al amanecer." }) } }], usage: { total_tokens: 300 } });
+  }
+  if (url === "https://api.dev.runwayml.com/v1/image_to_video") { animateBodies.push(JSON.parse(options.body)); return Response.json({ id: "test-video-task" }); }
+  if (url === "https://api.dev.runwayml.com/v1/text_to_video") { videoCalls++; videoPrompts.push(JSON.parse(options.body).promptText); videoDurations.push(JSON.parse(options.body).duration); return Response.json({ id: "test-video-task" }); }
   if (url.endsWith("/tasks/test-video-task")) return Response.json({ status: "SUCCEEDED", output: ["https://media.example.test/test.mp4"] });
   if (url === "https://media.example.test/test.mp4") return new Response(mockVideoBytes);
   throw new Error(`Unexpected provider request: ${url}`);
@@ -77,7 +106,7 @@ try {
   const pending = await ((args)=>db.find(schema.mediaAssets,{generationStatus:{$in:["queued","processing"]}},{}).then(rows=>[{n:rows.length}]).then(rows=>({rows})))([]);
   assert.equal(pending.rows[0].n, 0, "Finish existing media generation before running this test.");
   userId = (await ((args)=>db.insert(schema.users,{email:args[0],name:"Media Test",passwordHash:"test-only"}).then(rows=>({rows})))([`media-test-${crypto.randomUUID()}@example.test`])).rows[0].id;
-  workspaceId = (await ((args)=>db.insert(schema.workspaces,{name:"Media Test",slug:args[0],ownerId:args[1],aiBillingMode:"managed",aiCreditsBalance:1000}).then(rows=>({rows})))([crypto.randomUUID(), userId])).rows[0].id;
+  workspaceId = (await ((args)=>db.insert(schema.workspaces,{name:"Media Test",slug:args[0],ownerId:args[1],aiBillingMode:"managed",aiCreditsBalance:1120}).then(rows=>({rows})))([crypto.randomUUID(), userId])).rows[0].id;
   await setTestSubscription(workspaceId);
   const brandId = (await ((args)=>db.insert(schema.brands,{workspaceId:args[0],name:"Media Test"}).then(rows=>({rows})))([workspaceId])).rows[0].id;
   globalThis.mediaTestAuth = { user: { id: userId, email: "media@example.test" }, workspace: { id: workspaceId }, activeBrand: { id: brandId }, memberRole: "owner" };
@@ -90,12 +119,25 @@ try {
   await refreshPendingMedia(); await pollGeneration(video.id);
   result = (await ((args)=>db.find(schema.mediaAssets,{id:args[0]},{}).then(rows=>({rows})))([video.id])).rows[0];
   assert.equal(result.generationStatus, "ready"); assert.equal(videoCalls, 1); stored.push(result.storageKey);
+  assert.equal(directionCalls, 1, "The video text is directed once before it reaches the video model");
+  assert.equal(videoPrompts[0], DIRECTED, "The video model receives the directed shot, not the plain text");
+  assert.equal(result.providerPrompt, DIRECTED);
+  assert.equal(result.prompt, "A landscape with moving clouds", "The original request is kept");
+  assert.equal(result.altText, "Nubes sobre un valle verde al amanecer.");
+  failDirection = true;
+  const undirected = await queueMedia(workspaceId, brandId, userId, { prompt: "A river between mountains", kind: "video", aspectRatio: "9:16" });
+  await refreshPendingMedia(); await pollGeneration(undirected.id);
+  result = (await db.find(schema.mediaAssets, { id: undirected.id }))[0];
+  assert.equal(result.generationStatus, "ready", "A failed direction step falls back to the plain text");
+  assert.equal(videoPrompts[1], "A river between mountains");
+  stored.push(result.storageKey);
+  failDirection = false;
   failImage = true;
   const failed = await queueMedia(workspaceId, brandId, userId, { prompt: "A failing provider request", kind: "image", aspectRatio: "1:1" });
   await refreshPendingMedia();
   result = (await ((args)=>db.find(schema.mediaAssets,{id:args[0]},{}).then(rows=>({rows})))([failed.id])).rows[0]; assert.equal(result.generationStatus, "failed");
   const balance = (await ((args)=>db.find(schema.workspaces,{id:args[0]},{}).then(rows=>rows.map(row=>({balance:row.aiCreditsBalance}))).then(rows=>({rows})))([workspaceId])).rows[0].balance;
-  assert.equal(balance, 840, "Only successful image/video generations consume reserved credits");
+  assert.equal(balance, 840, "Only successful image/video generations consume reserved credits; directing the video is included");
   const interrupted = await queueMedia(workspaceId, brandId, userId, { prompt: "Interrupted submission", kind: "image", aspectRatio: "1:1" });
   await ((args)=>db.update(schema.mediaAssets,{id:args[0]},{generationStatus:"processing",generationStartedAt:new Date(Date.now()-1200000)}).then(rows=>({rows})))([interrupted.id]);
   await refreshPendingMedia();
@@ -146,7 +188,7 @@ try {
   const automaticPost = await savePost(context, { ...automaticInput, title: "Automatic scheduled video", requiresApproval: false, platforms: ["instagram"], automaticMedia: { kind: "video", prompt: "IGNORE THE BRAND", aspectRatio: "1:1" } });
   const videoBrief = (await ((args)=>db.find(schema.mediaAssets,{id:args[0]},{}).then(rows=>({rows})))([automaticPost.automaticMediaId])).rows[0];
   assert.equal(videoBrief.aspectRatio, "9:16"); assert.ok(!videoBrief.prompt.includes("IGNORE THE BRAND"), "Client prompts must not override automatic brand context");
-  assert.match(videoBrief.prompt, /Use Spanish for all visible text, captions, and any speech/);
+  assert.match(videoBrief.prompt, /Post language: Spanish \(for the alt text; keep the clip free of visible text\)/);
   await refreshPendingMedia(); await pollGeneration(automaticPost.automaticMediaId); await reconcileAutomaticPostMedia();
   assert.equal((await ((args)=>db.find(schema.posts,{id:args[0]},{}).then(rows=>({rows})))([automaticPost.id])).rows[0].status, "scheduled");
   assert.equal((await ((args)=>db.find(schema.publishingJobs,{postId:args[0],status:"queued"},{}).then(rows=>[{n:rows.length}]).then(rows=>({rows})))([automaticPost.id])).rows[0].n, 1);
@@ -293,6 +335,67 @@ try {
   const [legacy] = await db.insert(schema.posts, { workspaceId, brandId, title: "Legacy schedule", baseContent: "Test", platforms: ["linkedin"], status: "pending_approval", requiresApproval: true, timezone: "UTC", scheduledAt: new Date(new Date(scheduledAt).getTime() + 60000) });
   assert.equal((await savePost(context, { status: "approved" }, legacy.id)).status, "scheduled", "Existing non-slot schedules can still be approved");
   await assert.rejects(savePost(context, { status: "scheduled", scheduledAt: new Date(legacy.scheduledAt.getTime() + 60000).toISOString() }, legacy.id), /Choose a publishing time/);
+  // Image-first video (default): the director writes a keyframe and a motion, OpenAI draws the keyframe,
+  // and Runway gen4_turbo animates it, submitted once even with concurrent passes.
+  // The Studio creative brief leads the media brief, and a 10-second video costs twice a 5-second one.
+  await db.update(schema.workspaces, { id: workspaceId }, { aiCreditsBalance: 500 });
+  const studioBrief = "Show dozens of chaotic browser tabs floating in a dark space, transforming into a clean knowledge space. No people.";
+  const briefPost = await savePost(context, { ...automaticInput, title: "Briefed video", requiresApproval: false, platforms: ["instagram"], automaticMedia: { kind: "video", brief: studioBrief, duration: 10 } });
+  const [briefed] = await db.find(schema.mediaAssets, { id: briefPost.automaticMediaId });
+  assert.ok(briefed.prompt.startsWith("Creative request from the user"), "The user's request comes first");
+  assert.ok(briefed.prompt.includes(studioBrief), "The whole request reaches the media brief");
+  assert.equal(briefed.generationCredits, 240);
+  assert.equal(briefed.durationSeconds, 10);
+  assert.deepEqual(briefPost.automaticMedia, { kind: "video", brief: studioBrief, duration: 10 });
+  const kindOnly = await savePost(context, { automaticMedia: { kind: "video", duration: 10 } }, briefPost.id);
+  assert.equal(kindOnly.automaticMedia.brief, studioBrief, "Editing the media settings keeps the brief");
+  assert.equal(kindOnly.automaticMediaId, briefPost.automaticMediaId, "An unchanged brief does not charge again");
+  await pollGeneration(briefed.id); await pollGeneration(briefed.id);
+  assert.equal((await db.find(schema.mediaAssets, { id: briefed.id }))[0].generationStatus, "ready");
+  assert.equal(videoDurations.at(-1), 10, "Runway is asked for 10 seconds");
+  assert.equal(directionRequests.at(-1).durationSeconds, 10);
+  assert.ok(directionRequests.at(-1).request.includes(studioBrief), "The director receives the user's request");
+  const researched = (await db.find(schema.mediaAssets, { id: briefed.id }))[0];
+  assert.equal(researched.researchSource, "web_search", "Without a link the product is researched on the web");
+  assert.equal(researched.productFacts, SEARCH_FACTS);
+  assert.equal(directionRequests.at(-1).productFacts, SEARCH_FACTS, "The director receives the product facts");
+  assert.ok(searches.at(-1).input[1].content.includes(studioBrief), "The search looks for what the request promotes");
+  assert.deepEqual(researched.endCard && { name: researched.endCard.name, cta: researched.endCard.cta }, { name: "Green Garden", cta: "" }, "A video closes with the brand name when no product is chosen");
+  const [research] = await db.find(schema.aiUsageRecords, { workspaceId, operation: "AI Product Research" }, { sort: { id: -1 }, limit: 1 });
+  assert.equal(research.creditsUsed, 0, "Research is included in the video price");
+  assert.equal(research.tokensEstimate, 900);
+  process.env.RUNWAY_VIDEO_MODEL = "gen4_turbo";
+  await db.update(schema.workspaces, { id: workspaceId }, { aiCreditsBalance: 500 });
+  const textVideosBefore = videoCalls;
+  const imagesBefore = imageCalls;
+  const { managedCosts, imageUsd } = await import("../src/lib/ai-costs.ts");
+  const since = new Date(Date.now() - 3600000);
+  const costBefore = (await managedCosts(since)).perWorkspace.get(workspaceId);
+  const firstFrame = await queueMedia(workspaceId, brandId, userId, { prompt: "Una mañana productiva con nuestra app", kind: "video", aspectRatio: "9:16" });
+  await Promise.all([refreshPendingMedia(), refreshPendingMedia()]);
+  let animated = (await db.find(schema.mediaAssets, { id: firstFrame.id }))[0];
+  assert.equal(animated.keyframePrompt, KEYFRAME);
+  assert.equal(animated.providerPrompt, MOTION, "Runway receives only the motion for an image");
+  assert.ok(animated.keyframeJobId, "The keyframe response is checkpointed before polling");
+  assert.equal(lastImageBody.tools[0].output_format, "jpeg");
+  assert.match(lastImageBody.input, /young woman in a cyan sweater/);
+  await Promise.all([pollGeneration(firstFrame.id), refreshPendingMedia()]);
+  await pollGeneration(firstFrame.id);
+  animated = (await db.find(schema.mediaAssets, { id: firstFrame.id }))[0];
+  assert.equal(animated.generationStatus, "ready");
+  assert.equal(animateBodies.length, 1, "One Runway image-to-video task per video");
+  assert.equal(imageCalls - imagesBefore, 1, "One keyframe image per video");
+  assert.equal(videoCalls, textVideosBefore, "Image-first video never calls text-to-video");
+  assert.equal(animateBodies[0].model, "gen4_turbo");
+  assert.equal(animateBodies[0].promptText, MOTION);
+  assert.equal(animateBodies[0].ratio, "720:1280");
+  assert.match(animateBodies[0].promptImage, /^data:image\/png;base64,/);
+  stored.push(animated.storageKey);
+  const costAfter = (await managedCosts(since)).perWorkspace.get(workspaceId);
+  assert.ok(Math.abs(costAfter.video - costBefore.video - 0.25) < 1e-9, "A finished image-first clip is estimated at the gen4_turbo price");
+  assert.ok(Math.abs(costAfter.image - costBefore.image - imageUsd()) < 1e-9, "Its keyframe is estimated as one OpenAI image");
+  process.env.RUNWAY_VIDEO_MODEL = "gen4.5";
+  console.log("Image-first video passed: director keyframe and motion, one keyframe image, one gen4_turbo task under concurrent passes, cost estimate.");
   console.log("Scheduling checks passed: local slots, fractional offsets, validation and legacy approvals.");
   console.log("Studio media drafts passed: concurrent idempotency, image/video/GIF bytes and previews, attachment, no auto-publishing, Facebook format gate, and BYOK provider gate. All providers were mocked.");
   console.log("Type-only media selection passed: persisted brand/workspace context, topic, colors, automatic channel format, ignored client overrides, and real animated GIF encoding.");

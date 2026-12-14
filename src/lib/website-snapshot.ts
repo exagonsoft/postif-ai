@@ -51,23 +51,23 @@ export function normalizeWebsiteUrl(input: string): URL | null {
   return url;
 }
 
-function request(url: URL, deadline: number): Promise<{ status: number; location?: string; type: string; body: Buffer }> {
+function request(url: URL, deadline: number, accept = "text/html,application/xhtml+xml", maxBytes = MAX_BYTES): Promise<{ status: number; location?: string; type: string; body: Buffer; truncated?: boolean }> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === "https:" ? https : http;
     const timeout = Math.max(1, deadline - Date.now());
     const req = client.request(url, { method: "GET", lookup: publicLookup, timeout, headers: {
-      "User-Agent": "POSTIF-AI brand discovery (+https://postifai.app)", Accept: "text/html,application/xhtml+xml", "Accept-Encoding": "identity",
+      "User-Agent": "POSTIF-AI brand discovery (+https://postifai.app)", Accept: accept, "Accept-Encoding": "identity",
     } }, res => {
       const status = res.statusCode ?? 0;
       const type = String(res.headers["content-type"] || "");
       if (status >= 300 && status < 400) { res.resume(); return resolve({ status, location: res.headers.location, type, body: Buffer.alloc(0) }); }
-      const chunks: Buffer[] = []; let size = 0;
+      const chunks: Buffer[] = []; let size = 0; let truncated = false;
       res.on("data", (chunk: Buffer) => {
         size += chunk.length;
-        if (size > MAX_BYTES) { chunks.push(chunk.subarray(0, chunk.length - (size - MAX_BYTES))); res.destroy(); return; }
+        if (size > maxBytes) { truncated = true; chunks.push(chunk.subarray(0, chunk.length - (size - maxBytes))); res.destroy(); return; }
         chunks.push(chunk);
       });
-      res.on("close", () => resolve({ status, type, body: Buffer.concat(chunks) }));
+      res.on("close", () => resolve({ status, type, body: Buffer.concat(chunks), truncated }));
       res.on("error", reject);
     });
     req.on("timeout", () => req.destroy(Object.assign(new Error("Website request timed out."), { name: "TimeoutError" })));
@@ -123,6 +123,66 @@ export async function fetchPublicHtml(input: string, deadline: number): Promise<
     }
   } catch { /* Unreachable, blocked or slow pages are skipped. */ }
   return null;
+}
+
+const IMAGE_TYPES = /^image\/(jpeg|jpg|png|webp)\b/i;
+const IMAGE_BYTES = 4_000_000;
+/** Downloads one public JPEG, PNG or WebP image with the same safety rules as pages. Null when it cannot be read whole. */
+export async function fetchPublicImage(input: string, deadline: number): Promise<{ bytes: Buffer; type: string } | null> {
+  let url = normalizeWebsiteUrl(input);
+  try {
+    for (let hop = 0; url && hop <= MAX_REDIRECTS; hop++) {
+      const response = await request(url, deadline, "image/webp,image/png,image/jpeg;q=0.9", IMAGE_BYTES);
+      if (response.location) { url = normalizeWebsiteUrl(new URL(response.location, url).toString()); continue; }
+      if (response.status !== 200 || response.truncated || !IMAGE_TYPES.test(response.type) || response.body.length < 2000) return null;
+      return { bytes: response.body, type: response.type.split(";")[0].trim().toLowerCase().replace("image/jpg", "image/jpeg") };
+    }
+  } catch { /* Unreachable, blocked or slow images are skipped. */ }
+  return null;
+}
+
+/** A picture of the product found on its website; alt is the site's own description of it. */
+export interface SiteImage { url: string; alt: string }
+const SKIPPED_IMAGE = /\.(svg|gif|ico)(\?|$)|^data:|(icon|favicon|sprite|pixel|avatar|badge|flag|emoji|spinner|loader|quote)/i;
+/** Resolves an <img> to its original file: Next.js and similar optimisers wrap it as /_next/image?url=... */
+function imageSource(tag: string) {
+  const srcset = attribute(tag, "srcset")?.split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean).at(-1);
+  const raw = decode(attribute(tag, "src") || attribute(tag, "data-src") || srcset || "");
+  const wrapped = raw.match(/[?&]url=([^&]+)/)?.[1];
+  return wrapped ? decodeURIComponent(wrapped) : raw;
+}
+/**
+ * The site's own product pictures, best first: large images in the page (hero shots and screenshots), then the
+ * share image. Icons, flags, SVGs and small images are skipped. Also returns the most likely logo (a raster image).
+ */
+export function extractSiteImages(html: string, pageUrl: string): { images: SiteImage[]; logo: string | null } {
+  const body = html.replace(/<!--[\s\S]*?-->/g, " ");
+  const absolute = (value: string) => {
+    try { const url = new URL(value, pageUrl); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null; } catch { return null; }
+  };
+  const images: SiteImage[] = [];
+  const add = (value: string | undefined, alt: string) => {
+    const url = value && !SKIPPED_IMAGE.test(value) ? absolute(value) : null;
+    if (url && !images.some(image => image.url === url)) images.push({ url, alt: clean(alt).slice(0, 120) });
+  };
+  let logo: string | null = null;
+  for (const tag of body.match(/<img\b[^>]*>/gi) ?? []) {
+    const source = imageSource(tag);
+    const alt = attribute(tag, "alt") ?? "";
+    const label = `${source} ${alt} ${attribute(tag, "class") ?? ""}`;
+    if (/logo/i.test(label)) { if (!logo && !/\.(svg|gif|ico)(\?|$)/i.test(source)) logo = absolute(source); continue; }
+    const width = Number(attribute(tag, "width")); const height = Number(attribute(tag, "height"));
+    if ((width && width < 400) || (height && height < 250)) continue;
+    add(source, alt);
+  }
+  add(meta(body, "og:image") || meta(body, "og:image:url"), meta(body, "og:image:alt") || "Share image");
+  add(meta(body, "twitter:image") || meta(body, "twitter:image:src"), "Share image");
+  if (!logo) {
+    const touch = (body.match(/<link\b[^>]*>/gi) ?? []).find(tag => /apple-touch-icon/i.test(attribute(tag, "rel") ?? ""));
+    const href = touch && attribute(touch, "href");
+    logo = href ? absolute(decode(href)) : null;
+  }
+  return { images: images.slice(0, 6), logo };
 }
 
 /** Returns null when the site cannot be read safely; discovery then relies on the customer's own description. */

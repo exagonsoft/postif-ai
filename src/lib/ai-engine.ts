@@ -40,6 +40,21 @@ class AIProviderError extends Error {
 }
 
 type AIResponseStage = "provider_json" | "envelope" | "content_json" | "generated_schema";
+
+/** Attempts per AI request, and the time a retry needs to be worth starting. */
+const AI_ATTEMPTS = 3;
+const AI_RETRY_MIN_MS = 4000;
+/** Total time for all attempts when the caller sets no deadline: hosted requests end at about 30 seconds. */
+const AI_DEFAULT_BUDGET_MS = 25000;
+/**
+ * Worth another attempt: invalid answers, rate limits, provider errors, timeouts and network failures. Not worth it:
+ * a request the provider rejects as such (bad key, no model access, malformed request), which fails the same way again.
+ */
+function retryableAIError(error: unknown) {
+  if (error instanceof AIProviderError) return [408, 409, 429].includes(error.providerStatus) || error.providerStatus >= 500;
+  if (error instanceof z.ZodError || error instanceof SyntaxError || error instanceof TypeError) return true;
+  return error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name);
+}
 function reportInvalidAIResponse(stage: AIResponseStage, error: z.ZodError | SyntaxError, finishReason: string | null, hasRefusal: boolean) {
   if (process.env.NODE_ENV !== "development") return;
   const fields = new Set(["choices", "message", "content", "usage", "total_tokens", "baseContent", "variants", "hashtags", "cta", "formatLabel",
@@ -112,7 +127,17 @@ export const AI_REQUESTS_PER_MINUTE = 30;
 
 // Brand analysis answers are longer than a post, so they get more time; every value stays under the
 // hosting request limit (about 30 s), and the website is read in a separate request.
-const OPERATION_TIMEOUT_MS: Record<string, number> = { brand_analysis: 26000, brand_strategy: 24000, brand_section: 22000 };
+// Operations whose quality depends on following detailed instructions use a fixed model, whatever the workspace
+// prefers. The video director must turn product facts into visuals: gpt-4o-mini kept writing generic scenes.
+/** The input as JSON text; pictures (data URLs in `images`) follow it as low-detail image parts for vision models. */
+function userContent(input: object) {
+  const { images, ...rest } = input as { images?: unknown };
+  const text = JSON.stringify(Object.fromEntries(Object.entries(rest).filter(([key]) => !["requestKey", "deadline"].includes(key))));
+  if (!Array.isArray(images) || !images.length) return text;
+  return [{ type: "text", text }, ...images.filter(url => typeof url === "string").map(url => ({ type: "image_url", image_url: { url, detail: "low" } }))];
+}
+const OPERATION_MODELS: Record<string, string> = { video_direction: "gpt-4.1" };
+const OPERATION_TIMEOUT_MS: Record<string, number> = { brand_analysis: 26000, brand_strategy: 24000, brand_section: 22000, video_direction: 10000 };
 
 /** Runs one paid, idempotent, schema-validated model call. Shared with the brand intelligence stages. */
 export async function executeStructured<T>(workspaceId: number, userId: number | undefined, operation: string, prompt: string, input: Record<string, unknown> & { requestKey?: string; deadline?: number }, validator: z.ZodType<T>) {
@@ -157,7 +182,7 @@ async function execute<T>(workspaceId: number, userId: number | undefined, opera
     const cost = mode === "byok" ? 0 : AI_OPERATION_COSTS[operation]?.credits ?? 8;
     if (workspace.aiCreditsBalance < cost) throw new Error("Insufficient AI credits.");
     const permanentAllocations = await reserveCredits(tx, workspace, cost);
-    const model = configuration?.preferredModel || "gpt-4o-mini";
+    const model = OPERATION_MODELS[operation] ?? (configuration?.preferredModel || "gpt-4o-mini");
     const [usage] = await tx.insert(aiUsageRecords, { workspaceId, userId: userId ?? null, operation: AI_OPERATION_COSTS[operation]?.label || operation, model, billingMode: mode, creditsUsed: cost, tokensEstimate: 0, executionSource: "reserved" });
     const [request] = await tx.insert(aiRequests, {
       key, workspaceId, userId: userId ?? null, fingerprint, operation, billingMode: mode as "managed" | "byok",
@@ -190,35 +215,63 @@ async function execute<T>(workspaceId: number, userId: number | undefined, opera
     const responseFormat = outputSchema && structuredModels.includes(request.model)
       ? { type: "json_schema", json_schema: { name: "social_post_variants", strict: true, schema: outputSchema } }
       : { type: "json_object" };
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${resolved.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: request.model, response_format: responseFormat, messages: [{ role: "system", content: prompt }, { role: "user", content: JSON.stringify(Object.fromEntries(Object.entries(input).filter(([key]) => !["requestKey", "deadline"].includes(key)))) }] }),
-      signal: deadlineSignal(input.deadline, OPERATION_TIMEOUT_MS[operation] ?? 18000),
-    });
-    if (!response.ok) {
-      sent = response.status < 400 || response.status >= 500 || response.status === 408;
-      throw new AIProviderError(response.status);
+    // One reservation, several attempts: an invalid answer, a rate limit, a provider outage or a slow response is
+    // retried while the request still has time, so the customer's order is not dropped for a recoverable hiccup.
+    // Each retry tells the model why its previous answer was rejected. The customer is charged once.
+    const messages: { role: string; content: unknown }[] = [{ role: "system", content: prompt }, { role: "user", content: userContent(input) }];
+    let tokens = 0;
+    let result: T;
+    const budget = input.deadline ?? Date.now() + AI_DEFAULT_BUDGET_MS;
+    for (let attempt = 1; ; attempt++) {
+      let answer: string | null = null;
+      try {
+        responseStage = "provider_json";
+        const response = await fetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${resolved.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: request.model, response_format: responseFormat, messages }),
+          signal: deadlineSignal(budget, OPERATION_TIMEOUT_MS[operation] ?? 18000),
+        });
+        if (!response.ok) {
+          // Only a first attempt the provider refused outright is known to have cost nothing.
+          if (attempt === 1) sent = response.status < 400 || response.status >= 500 || response.status === 408;
+          throw new AIProviderError(response.status);
+        }
+        const raw: unknown = await response.json();
+        responseStage = "envelope";
+        if (process.env.NODE_ENV === "development") {
+          const hints = z.object({ choices: z.array(z.object({ finish_reason: z.string().nullish(), message: z.object({ refusal: z.string().nullish() }).nullish() })).optional() }).safeParse(raw);
+          const reason = hints.success ? hints.data.choices?.[0]?.finish_reason : null;
+          finishReason = reason && ["stop", "length", "content_filter", "tool_calls"].includes(reason) ? reason : reason ? "other" : null;
+          hasRefusal = !!(hints.success && hints.data.choices?.[0]?.message?.refusal);
+        }
+        const envelope = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1), usage: z.object({ total_tokens: z.number().int().nonnegative() }) }).parse(raw);
+        tokens += envelope.usage.total_tokens;
+        answer = envelope.choices[0].message.content;
+        responseStage = "content_json";
+        const content: unknown = JSON.parse(answer);
+        responseStage = "generated_schema";
+        result = validator.parse(content);
+        break;
+      } catch (error) {
+        if (attempt >= AI_ATTEMPTS || !retryableAIError(error) || !hasTime(budget, AI_RETRY_MIN_MS)) throw error;
+        if (error instanceof z.ZodError || error instanceof SyntaxError) {
+          reportInvalidAIResponse(responseStage, error, finishReason, hasRefusal);
+          if (answer !== null) {
+            const issues = error instanceof z.ZodError ? error.issues.slice(0, 3).map(issue => `${issue.path.join(".") || "answer"}: ${issue.message}`).join("; ") : "it was not valid JSON";
+            messages.push({ role: "assistant", content: answer.slice(0, 8000) }, { role: "user", content: `That answer was rejected (${issues}). Reply again with the complete JSON object, following every rule and limit.` });
+          }
+        } else if (error instanceof AIProviderError) {
+          await new Promise(resolve => setTimeout(resolve, Math.min(400 * attempt, Math.max(0, budget - Date.now() - AI_RETRY_MIN_MS))));
+        }
+      }
     }
-    const raw: unknown = await response.json();
-    responseStage = "envelope";
-    if (process.env.NODE_ENV === "development") {
-      const hints = z.object({ choices: z.array(z.object({ finish_reason: z.string().nullish(), message: z.object({ refusal: z.string().nullish() }).nullish() })).optional() }).safeParse(raw);
-      const reason = hints.success ? hints.data.choices?.[0]?.finish_reason : null;
-      finishReason = reason && ["stop", "length", "content_filter", "tool_calls"].includes(reason) ? reason : reason ? "other" : null;
-      hasRefusal = !!(hints.success && hints.data.choices?.[0]?.message?.refusal);
-    }
-    const envelope = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1), usage: z.object({ total_tokens: z.number().int().nonnegative() }) }).parse(raw);
-    responseStage = "content_json";
-    const content: unknown = JSON.parse(envelope.choices[0].message.content);
-    responseStage = "generated_schema";
-    const result = validator.parse(content);
     const encryptedResult = encryptSecret(JSON.stringify(result));
     await db.transaction(async tx => {
       const [current] = await tx.find(aiRequests, { id: request.id, token }, { lock: true });
       if (!current || current.status !== "sending" || current.refundedAt) throw new Error("AI settlement requires manual reconciliation.");
-      await tx.update(aiUsageRecords, { id: request.usageRecordId }, { tokensEstimate: envelope.usage.total_tokens, executionSource });
-      await tx.update(aiRequests, { id: request.id, token }, { status: "succeeded", tokens: envelope.usage.total_tokens, encryptedResult, updatedAt: new Date() });
+      await tx.update(aiUsageRecords, { id: request.usageRecordId }, { tokensEstimate: tokens, executionSource });
+      await tx.update(aiRequests, { id: request.id, token }, { status: "succeeded", tokens, encryptedResult, updatedAt: new Date() });
     });
     settled = true;
     return { result, meta };
@@ -247,6 +300,25 @@ async function execute<T>(workspaceId: number, userId: number | undefined, opera
 }
 
 const generatedVariant = z.object({ content: z.string().trim().min(1), hashtags: z.array(z.string()), cta: z.string(), formatLabel: z.string() });
+type GeneratedVariant = z.infer<typeof generatedVariant>;
+const length = (text: string) => Array.from(text).length;
+/** What publishing sends (see textFor in social-provider): the content plus each hashtag it does not already contain. */
+const publishedLength = (content: string, hashtags: string[]) => length([content, ...hashtags.filter(tag => !content.includes(tag))].join("\n"));
+/**
+ * Models often overshoot short limits (X allows 280 characters). Rather than failing the whole generation, the
+ * variant is fitted: extra hashtags go first, then the text is cut at the last full sentence, or at a word with "…".
+ */
+export function fitVariant(variant: GeneratedVariant, max: number): GeneratedVariant {
+  const hashtags = [...variant.hashtags];
+  while (hashtags.length && publishedLength(variant.content, hashtags) > max) hashtags.pop();
+  if (publishedLength(variant.content, hashtags) <= max) return { ...variant, hashtags };
+  const characters = Array.from(variant.content);
+  const head = characters.slice(0, max).join("");
+  const sentence = head.match(/^[\s\S]*[.!?](?=\s|$)/)?.[0];
+  const content = sentence && length(sentence) >= max * 0.5 ? sentence.trim()
+    : characters.slice(0, max - 1).join("").replace(/\s+\S*$/, "").replace(/[\s,;:.\-–—]+$/, "") + "…";
+  return { ...variant, content, hashtags: [] };
+}
 function socialPostOutputSchema(platforms: string[]) {
   const variant = { type: "object", properties: { content: { type: "string" }, hashtags: { type: "array", items: { type: "string" } },
     cta: { type: "string" }, formatLabel: { type: "string" } }, required: ["content", "hashtags", "cta", "formatLabel"], additionalProperties: false };
@@ -267,10 +339,13 @@ export async function generateMultiPlatformPosts(params: {
   const validator = z.object({ baseContent: z.string().trim().min(1), variants: z.record(z.string(), generatedVariant) }).superRefine((value, ctx) => {
     for (const platform of params.platforms) {
       const variant = value.variants[platform];
-      if (!variant || variant.content.length > SOCIAL_PLATFORM_SPECS[platform as SocialPlatformSpec["id"]].maxChars) ctx.addIssue({ code: "custom", path: ["variants", platform], message: `Missing or oversized ${platform} variant.` });
+      if (!variant) ctx.addIssue({ code: "custom", path: ["variants", platform], message: `Missing ${platform} variant.` });
     }
-  });
-  const { result, meta } = await execute(params.workspaceId, params.userId, params.operation === "repurpose_content" ? "repurpose_content" : "generate_posts", "Write platform-native social copy. Return JSON: baseContent (string), variants keyed by every requested platform with content, hashtags (string[]), cta, formatLabel. Respect character limits. Do not invent brand facts, statistics, or testimonials. brandBrief, when present, is the brand's reviewed profile: rely on its facts and voice, and when it names a focus offering, write about that offering.", params, validator, socialPostOutputSchema(params.platforms));
+  }).transform(value => ({ ...value, variants: Object.fromEntries(Object.entries(value.variants).map(([platform, variant]) =>
+    [platform, Object.hasOwn(SOCIAL_PLATFORM_SPECS, platform) ? fitVariant(variant, SOCIAL_PLATFORM_SPECS[platform as SocialPlatformSpec["id"]].maxChars) : variant])) }));
+  const characterLimits = Object.fromEntries(params.platforms.map(platform => [platform, SOCIAL_PLATFORM_SPECS[platform as SocialPlatformSpec["id"]].maxChars]));
+  const input: object = { ...params, characterLimits };
+  const { result, meta } = await execute(params.workspaceId, params.userId, params.operation === "repurpose_content" ? "repurpose_content" : "generate_posts", "Write platform-native social copy. Return JSON: baseContent (string), variants keyed by every requested platform with content, hashtags (string[]), cta, formatLabel. characterLimits gives each platform's maximum characters for content plus any hashtags not already in it; stay well within it (for x, about 240). Do not invent brand facts, statistics, or testimonials. brandBrief, when present, is the brand's reviewed profile: rely on its facts and voice, and when it names a focus offering, write about that offering.", input, validator, socialPostOutputSchema(params.platforms));
   const variants: Record<string, PlatformVariant> = Object.fromEntries(params.platforms.map(platform => [platform, { ...result.variants[platform], characterCount: result.variants[platform].content.length }]));
   return { baseContent: result.baseContent, variants, meta };
 }

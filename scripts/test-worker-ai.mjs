@@ -6,7 +6,7 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 const { db } = await import("../src/db/index.ts");
 const { encryptSecret } = await import("../src/lib/crypto.ts");
-const { AIRequestError, AI_REQUESTS_PER_MINUTE, generateMultiPlatformPosts, reconcileAIRequests } = await import("../src/lib/ai-engine.ts");
+const { AIRequestError, AI_REQUESTS_PER_MINUTE, fitVariant, generateMultiPlatformPosts, reconcileAIRequests } = await import("../src/lib/ai-engine.ts");
 const { queueMedia, refreshPendingMedia, cancelQueuedMedia } = await import("../src/lib/media-generation.ts");
 const { runRecurringPlanning } = await import("../src/lib/recurring-planner.ts");
 const { configuredImageModel, configuredImageQuality } = await import("../src/lib/openai-background-images.ts");
@@ -123,6 +123,19 @@ function fakeDatabase() {
   return { repo, rows };
 }
 const input = { workspaceId: 1, userId: 7, brandName: "Test Brand", topic: "Useful topic", prompt: "Write clearly", objective: "Educate", audience: "Readers", platforms: ["linkedin"], tone: "Professional", language: "English", contentType: "Educational Post", length: "medium", keywords: [], cta: "", requestKey: "deliberate-action-1" };
+
+test("an oversized platform variant is fitted to the limit instead of failing the generation", () => {
+  const content = "Tired of 300 open tabs? Pinity is your external memory for the internet. Save, organize and rediscover everything that matters, from any browser and any device. Close the tab, not the knowledge. Your brain is for ideas, not for storing links you are afraid to lose. Try it free today.";
+  const variant = { content, hashtags: ["#Pinity", "#Productivity"], cta: "", formatLabel: "" };
+  const published = v => Array.from([v.content, ...v.hashtags.filter(tag => !v.content.includes(tag))].join("\n")).length;
+  assert.deepEqual(fitVariant(variant, 500), variant, "within the limit nothing changes");
+  const roomForOne = fitVariant(variant, published({ ...variant, hashtags: ["#Pinity"] }));
+  assert.deepEqual(roomForOne.hashtags, ["#Pinity"], "extra hashtags are dropped first");
+  const x = fitVariant(variant, 280);
+  assert.ok(published(x) <= 280 && x.content.endsWith("lose."), "cut at the last full sentence");
+  const words = fitVariant({ ...variant, content: "word ".repeat(80).trim(), hashtags: [] }, 280);
+  assert.ok(Array.from(words.content).length <= 280 && words.content.endsWith("word…"));
+});
 
 test("a retired image model in the environment falls back to the current default", () => {
   const saved = { model: process.env.OPENAI_IMAGE_MODEL, quality: process.env.OPENAI_IMAGE_QUALITY };
@@ -307,6 +320,32 @@ test("other configured models retain JSON mode and the same output validation", 
   assert.deepEqual(requestBody.response_format, { type: "json_object" });
 });
 
+test("a recoverable failure is retried within the same paid request: invalid answer, provider error, rate limit", async () => {
+  const { rows } = fakeDatabase();
+  const bodies = [];
+  const answers = [() => completion({ baseContent: "Copy", variants: {} }), () => new Response("busy", { status: 503 }), () => completion(generated)];
+  globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return answers[bodies.length - 1](); };
+  const { result } = { result: await generateMultiPlatformPosts(input) };
+  assert.equal(result.baseContent, generated.baseContent);
+  assert.equal(bodies.length, 3);
+  const correction = bodies[1].messages.at(-1);
+  assert.equal(correction.role, "user");
+  assert.match(correction.content, /rejected \(variants\.linkedin: Missing linkedin variant\.\)/, "the retry says why the answer was rejected");
+  assert.equal(rows("ai_requests")[0].status, "succeeded");
+  assert.equal(rows("ai_requests")[0].tokens, 246, "tokens of every answer are recorded");
+  assert.equal(rows("ai_usage_records").length, 1);
+  assert.equal(rows("workspaces")[0].aiCreditsBalance, 1000 - rows("ai_requests")[0].credits, "charged once");
+});
+
+test("a request the provider rejects as such is not retried", async () => {
+  const { rows } = fakeDatabase();
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response("bad key", { status: 401 }); };
+  await assert.rejects(generateMultiPlatformPosts(input), error => error instanceof AIRequestError && error.code === "AI_REQUEST_FAILED");
+  assert.equal(calls, 1);
+  assert.equal(rows("workspaces")[0].aiCreditsBalance, 1000, "refunded");
+});
+
 test("ambiguous text failures refund exactly once and cannot repeat a paid request", async () => {
   const { rows } = fakeDatabase();
   let calls = 0;
@@ -318,10 +357,10 @@ test("ambiguous text failures refund exactly once and cannot repeat a paid reque
   await reconcileAIRequests();
   await reconcileAIRequests();
   assert.equal(rows("ai_usage_records").length, 2);
-  assert.equal(calls, 1);
+  assert.equal(calls, 3, "retried while time remained, then stopped");
 });
 
-test("invalid AI responses produce sanitized stage diagnostics and remain unsafe to retry", async () => {
+test("persistently invalid AI responses produce sanitized stage diagnostics and remain unsafe to retry", async () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalWarn = console.warn;
   const logs = [];
@@ -334,25 +373,29 @@ test("invalid AI responses produce sanitized stage diagnostics and remain unsafe
       { response: () => completion({ baseContent: "private-generated-content", variants: { linkedin: { content: "private-generated-content", hashtags: "private-value", cta: "", formatLabel: "Text" } } }), stage: "generated_schema", path: "hashtags" },
       { response: () => completion({ baseContent: "private-generated-content", variants: {} }), stage: "generated_schema", path: "linkedin" },
     ];
-    for (const [index, item] of cases.entries()) {
+    for (const item of cases) {
       const { rows } = fakeDatabase();
+      const before = logs.length;
       let calls = 0;
       globalThis.fetch = async () => { calls++; return item.response(); };
       await assert.rejects(generateMultiPlatformPosts(input), error => error instanceof AIRequestError && error.code === "AI_REQUEST_UNCERTAIN" && !error.safeToRetry);
       await assert.rejects(generateMultiPlatformPosts(input), error => error instanceof AIRequestError && error.code === "AI_REQUEST_UNCERTAIN" && !error.safeToRetry);
-      assert.equal(calls, 1);
+      assert.equal(calls, 3, "every attempt was tried before giving up");
       assert.equal(rows("ai_requests")[0].status, "uncertain");
-      const entry = JSON.parse(logs[index].slice(logs[index].indexOf("{")));
-      assert.equal(entry.stage, item.stage);
-      if (item.path) assert.ok(entry.issues.some(issue => issue.path.includes(item.path)));
-      if (item.stage === "content_json") assert.equal(entry.finishReason, "length");
+      assert.equal(logs.length - before, 3, "one diagnostic per attempt");
+      for (const line of logs.slice(before)) {
+        const entry = JSON.parse(line.slice(line.indexOf("{")));
+        assert.equal(entry.stage, item.stage);
+        if (item.path) assert.ok(entry.issues.some(issue => issue.path.includes(item.path)));
+        if (item.stage === "content_json") assert.equal(entry.finishReason, "length");
+      }
     }
     assert.doesNotMatch(logs.join("\n"), /private-|test-managed-key|Useful topic/);
     process.env.NODE_ENV = "production";
     fakeDatabase();
     globalThis.fetch = async () => completion({ baseContent: "private-generated-content", variants: {} });
     await assert.rejects(generateMultiPlatformPosts(input), error => error instanceof AIRequestError && !error.safeToRetry);
-    assert.equal(logs.length, cases.length);
+    assert.equal(logs.length, cases.length * 3);
   } finally {
     console.warn = originalWarn;
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -393,7 +436,7 @@ test("in-progress and uncertain requests never authorize a new attempt", async (
   await assert.rejects(first, error => error instanceof AIRequestError && error.code === "AI_REQUEST_UNCERTAIN" && !error.safeToRetry && error.providerStatus === 503);
   await assert.rejects(generateMultiPlatformPosts(input), error =>
     error instanceof AIRequestError && error.code === "AI_REQUEST_UNCERTAIN" && !error.safeToRetry && error.providerStatus === 503);
-  assert.equal(calls, 1);
+  assert.equal(calls, 3, "the first request retried the outage; the later ones sent nothing");
 });
 
 test("an inconsistent refunded record cannot authorize a fresh attempt", async () => {
@@ -651,7 +694,10 @@ test("revoked BYOK credentials never reuse a queued media credential snapshot", 
   assert.equal(rows("media_reservations")[0].status, "refunded");
 });
 
-test("an unfinished oldest video cannot starve the next queued media job", async () => {
+test("an unfinished oldest video cannot starve the next queued media job", async (t) => {
+  // Text-to-video keeps this check to one provider request per job; the image-first pipeline is covered in test-media-generation.
+  process.env.RUNWAY_VIDEO_MODEL = "gen4.5";
+  t.after(() => { delete process.env.RUNWAY_VIDEO_MODEL; });
   const { rows } = fakeDatabase();
   const oldest = await queueMedia(1, 3, 7, { prompt: "First", kind: "video", aspectRatio: "16:9" });
   await queueMedia(1, 3, 7, { prompt: "Second", kind: "video", aspectRatio: "16:9" });
@@ -660,9 +706,14 @@ test("an unfinished oldest video cannot starve the next queued media job", async
   globalThis.fetch = async url => { urls.push(String(url)); return Response.json(String(url).includes("/tasks/") ? { status: "RUNNING" } : { id: "new-video" }); };
   await refreshPendingMedia({ limit: 1 });
   await refreshPendingMedia({ limit: 1 });
-  assert.equal(urls.length, 2);
+  // The queued video is researched (a web search, as the request has no link), directed by the language model and
+  // then sent to the video model.
+  // The director's answer here is not valid direction, so it is retried before the request text is used as is.
+  assert.equal(urls.length, 6);
   assert.match(urls[0], /tasks\/old-video/);
-  assert.match(urls[1], /text_to_video/);
+  assert.match(urls[1], /v1\/responses$/);
+  for (const url of urls.slice(2, 5)) assert.match(url, /chat\/completions/);
+  assert.match(urls[5], /text_to_video/);
   assert.equal(rows("media_assets")[1].providerJobId, "new-video");
 });
 

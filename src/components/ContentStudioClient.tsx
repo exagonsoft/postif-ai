@@ -37,6 +37,7 @@ import {
   MessageCircle,
   Repeat2,
   Share,
+  X,
 } from "lucide-react";
 
 interface BrandOption {
@@ -55,6 +56,7 @@ export function ContentStudioClient({
   isTeamWorkspace,
   memberRole,
   videoGeneration = true,
+  pendingMediaDraft = null,
 }: {
   brands: BrandOption[];
   defaultBrandId: number;
@@ -62,6 +64,8 @@ export function ContentStudioClient({
   memberRole: string;
   /** False when the workspace cannot generate video or GIFs (its own OpenAI key, or no video provider). */
   videoGeneration?: boolean;
+  /** A generation started earlier (before a reload or in another visit) that is still running. */
+  pendingMediaDraft?: { postId: number; assetId: number; title: string } | null;
 }) {
   const { t, formatNumber } = useAppLanguage();
 
@@ -97,18 +101,28 @@ export function ContentStudioClient({
   const [offeringId, setOfferingId] = useState("");
   const brandOfferings = brands.find(b => b.id === brandId)?.offerings ?? [];
   const [mediaIds, setMediaIds] = useState<number[]>([]);
+  // Media this Studio session generated: a new generation replaces it instead of piling up attachments.
+  const [generatedIds, setGeneratedIds] = useState<number[]>([]);
   const [mediaAssets, setMediaAssets] = useState<PostMedia[]>([]);
   const [tiktokSelection, setTikTokSelection] = useState<{ revision: string; options: TikTokPostInput }>();
   const [requiresApproval, setRequiresApproval] = useState(isTeamWorkspace);
   const teamReviewRequired = isTeamWorkspace && !["owner", "admin", "approver"].includes(memberRole);
   const [notifyOnPublish, setNotifyOnPublish] = useState(true);
   const [automaticMedia, setAutomaticMedia] = useState<AutomaticMedia>(null);
-  const [mediaDraft, setMediaDraft] = useState<{ postId: number; assetId: number } | null>(null);
+  // `resumed` holds the post title when the generation was picked up from an earlier visit: its result belongs to that
+  // saved draft, not to whatever is being edited now.
+  const [mediaDraft, setMediaDraft] = useState<{ postId: number; assetId: number; resumed?: string } | null>(
+    pendingMediaDraft ? { postId: pendingMediaDraft.postId, assetId: pendingMediaDraft.assetId, resumed: pendingMediaDraft.title } : null);
   const [draftId, setDraftId] = useState<number | null>(null);
   const [pendingMediaRequest, setPendingMediaRequest] = useState<string | null>(null);
-  const [mediaMessage, setMediaMessage] = useState("");
+  const [mediaMessage, setMediaMessage] = useState(pendingMediaDraft ? t("customer.mediaDraft.resuming", { title: pendingMediaDraft.title }) : "");
   const [topic, setTopic] = useState("");
   const [prompt, setPrompt] = useState("");
+  // The creative brief also directs generated media, so a detailed request reaches the image or video model.
+  const [endCard, setEndCard] = useState(true);
+  // The product, call to action and closing-card choice travel with the media so a video can name and show them.
+  const withBrief = (media: NonNullable<AutomaticMedia>) => ({ ...media, ...(prompt.trim() ? { brief: prompt.trim().slice(0, 2000) } : {}),
+    ...(offeringId ? { offeringId } : {}), ...(cta.trim() ? { cta: cta.trim().slice(0, 120) } : {}), ...(media.kind === "video" && !endCard ? { endCard: false } : {}) });
   const [objective, setObjective] = useState(t("customer.text.362"));
   const [audience, setAudience] = useState(
     initialBrand?.targetAudience || ""
@@ -153,8 +167,14 @@ export function ContentStudioClient({
         const post = data.post;
         if (!post) throw new Error(t("customer.mediaDraft.notFound"));
         if (!active) return;
-        if (post.status === "draft" && post.mediaIds.includes(mediaDraft.assetId)) {
+        if (post.status === "draft" && post.mediaIds.includes(mediaDraft.assetId) && mediaDraft.resumed) {
+          setMediaMessage(t("customer.mediaDraft.resumedReady", { title: mediaDraft.resumed }));
+          setMediaDraft(null);
+          router.refresh();
+          continuePolling = false;
+        } else if (post.status === "draft" && post.mediaIds.includes(mediaDraft.assetId)) {
           setMediaIds((ids) => [...new Set([...ids, mediaDraft.assetId])]);
+          setGeneratedIds((ids) => [...ids, mediaDraft.assetId]);
           setMediaMessage(t("customer.mediaDraft.ready"));
           setMediaDraft(null);
           router.refresh();
@@ -198,6 +218,7 @@ export function ContentStudioClient({
       setAutomaticMedia(null);
       if (data.post.status === "draft" && data.post.mediaIds.includes(data.mediaAssetId)) {
         setMediaIds(data.post.mediaIds);
+        setGeneratedIds((ids) => [...ids, data.mediaAssetId]);
         setMediaMessage(t("customer.mediaDraft.ready"));
       } else if (data.post.status === "waiting_media" && data.post.automaticMediaId) {
         setMediaDraft({ postId: data.post.id, assetId: data.post.automaticMediaId });
@@ -234,7 +255,7 @@ export function ContentStudioClient({
     setGenerating(true);
     try {
       if (automaticMedia) {
-        const check = await fetch(`/api/media/generate?kind=${encodeURIComponent(automaticMedia.kind)}&brandId=${brandId}`, { cache: "no-store" });
+        const check = await fetch(`/api/media/generate?kind=${encodeURIComponent(automaticMedia.kind)}&brandId=${brandId}&duration=${automaticMedia.duration ?? 5}`, { cache: "no-store" });
         const readiness = await check.json();
         if (!check.ok) throw new Error(readiness.error || t("customer.mediaDraft.failed"));
       }
@@ -274,10 +295,12 @@ export function ContentStudioClient({
       );
       if (automaticMedia) {
         const primary = data.variants[selectedPlatforms[0]];
+        const keptMediaIds = mediaIds.filter(id => !generatedIds.includes(id));
+        setMediaIds(keptMediaIds);
         const payload = JSON.stringify({
           action: "create_media_draft", brandId, title: topic.trim() || prompt.trim().slice(0, 100) || t("customer.text.386"),
           topic, baseContent: primary?.content || data.baseContent, contentType, tone, platforms: selectedPlatforms,
-          variants: data.variants, mediaIds, automaticMedia, mediaLanguage: language, requiresApproval, notifyOnPublish, timezone,
+          variants: data.variants, mediaIds: keptMediaIds, automaticMedia: withBrief(automaticMedia), mediaLanguage: language, requiresApproval, notifyOnPublish, timezone,
         });
         await startMediaDraft(payload);
       } else {
@@ -372,7 +395,7 @@ export function ContentStudioClient({
           requiresApproval,
           notifyOnPublish,
           mediaIds,
-          automaticMedia: status === "published" ? null : automaticMedia,
+          automaticMedia: status === "published" || !automaticMedia ? null : withBrief(automaticMedia),
           mediaLanguage: language,
           timezone,
           platforms: selectedPlatforms,
@@ -650,10 +673,24 @@ export function ContentStudioClient({
             ))}
           </div>
           <p className="text-xs text-[var(--text-secondary)]">{t("customer.mediaDraft.explanation")}</p>
+          {videoGeneration && automaticMedia?.kind === "video" && <div className="flex flex-wrap items-center gap-3" role="radiogroup" aria-label={t("customer.mediaDraft.duration")}>
+            <span className="text-xs font-bold">{t("customer.mediaDraft.duration")}</span>
+            {([5, 10] as const).map(seconds => <label key={seconds} className="cursor-pointer text-xs"><input type="radio" name="studio-video-duration" data-duration={seconds} checked={(automaticMedia.duration ?? 5) === seconds} disabled={generating || !!mediaDraft || !!pendingMediaRequest} onChange={() => setAutomaticMedia({ ...automaticMedia, duration: seconds })} className="mr-1.5" />{t("customer.mediaDraft.durationOption", { seconds, credits: 120 * (seconds / 5) })}</label>)}
+          </div>}
+          {videoGeneration && automaticMedia?.kind === "video" && <label className="flex items-start gap-2 text-xs"><input type="checkbox" data-end-card checked={endCard} disabled={generating || !!mediaDraft || !!pendingMediaRequest} onChange={event => setEndCard(event.target.checked)} className="mt-0.5" /><span><span className="font-bold">{t("customer.mediaDraft.endCard")}</span> {t("customer.mediaDraft.endCardHint")}</span></label>}
+          {videoGeneration && automaticMedia && automaticMedia.kind !== "image" && <p className="text-xs text-[var(--text-secondary)]" data-video-direction>{t("customer.mediaDraft.videoDirection")}</p>}
           {!videoGeneration && <p className="text-xs text-amber-400" data-video-unavailable>{t("customer.mediaDraft.videoNeedsManaged")}</p>}
           {selectedPlatforms.includes("facebook") && automaticMedia && automaticMedia.kind !== "image" && <p role="status" className="text-xs text-amber-400">{t("customer.mediaDraft.facebookUnsupported")}</p>}
         </fieldset>
         {mediaMessage && <p role="status" className="text-sm">{mediaMessage}</p>}
+        {mediaIds.length > 0 && <div className="space-y-1.5" data-attachments>
+          <p className="text-xs font-bold">{t("customer.mediaDraft.attached")}</p>
+          {mediaIds.map(id => { const asset = mediaAssets.find(item => item.id === id); return <div key={id} className="elevated-card flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs" data-attachment={id}>
+            <span className="rounded-md bg-violet-500/15 px-1.5 py-0.5 font-bold text-violet-300">{asset ? t(`customer.status.${asset.assetType}`) : "…"}</span>
+            <span className="min-w-0 flex-1 truncate">{asset?.title || `#${id}`}</span>
+            <button type="button" onClick={() => setMediaIds(ids => ids.filter(item => item !== id))} disabled={!!mediaDraft} aria-label={t("customer.mediaDraft.remove")} title={t("customer.mediaDraft.remove")} className="rounded-full p-1 hover:bg-rose-500/20 hover:text-rose-400 disabled:opacity-40"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>
+          </div>; })}
+        </div>}
         {pendingMediaRequest && <button type="button" disabled={generating} onClick={async () => { setGenerating(true); try { await startMediaDraft(pendingMediaRequest); } finally { setGenerating(false); } }} className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold">{t("customer.mediaDraft.retry")}</button>}
         <button
           type="button"
@@ -824,7 +861,10 @@ export function ContentStudioClient({
             <p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed">
               {currentVariant.content}
             </p>
-            <div className="mt-3 space-y-3">{mediaAssets.filter(asset => mediaIds.includes(asset.id)).map(asset => <MediaPreview key={asset.id} asset={asset} />)}</div>
+            <div className="mt-3 space-y-3">{mediaAssets.filter(asset => mediaIds.includes(asset.id)).map(asset => <div key={asset.id} className="relative" data-attached-media={asset.id}>
+              <MediaPreview asset={asset} />
+              <button type="button" onClick={() => setMediaIds(ids => ids.filter(id => id !== asset.id))} aria-label={t("customer.mediaDraft.remove")} title={t("customer.mediaDraft.remove")} className="absolute right-2 top-2 rounded-full bg-black/70 p-1.5 text-white hover:bg-rose-600"><X className="h-4 w-4" aria-hidden="true" /></button>
+            </div>)}</div>
             {currentVariant.hashtags?.length > 0 && (
               <p className="mt-2 text-xs font-semibold text-cyan-400">
                 {currentVariant.hashtags.join(" ")}

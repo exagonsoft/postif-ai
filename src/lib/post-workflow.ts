@@ -8,7 +8,7 @@ import { z } from "zod";
 import { assertBrandEntitlement, getPublishingUsage, getWorkspaceEntitlements, releasePublishingReservation, usagePeriod } from "./entitlements";
 import { publishingReservations } from "@/db/entitlement-schema";
 import { queueMedia, cancelQueuedMedia } from "./media-generation";
-import { buildBrandMediaBrief, MEDIA_LANGUAGES } from "./brand-media-brief";
+import { buildBrandMediaBrief, closingCard, promotedOffering, MEDIA_LANGUAGES } from "./brand-media-brief";
 import { getWorkspacePublishing } from "./workspace-publishing";
 import { createHash } from "node:crypto";
 import { mediaReservations } from "@/db/worker-schema";
@@ -36,7 +36,8 @@ const fields = z.object({
     variants: z.record(z.string(), variant).optional(), mediaIds: z.array(z.number().int().positive()).max(10).optional(),
     status: z.string().optional(), scheduledAt: z.string().nullable().optional(), timezone: z.string().max(100).optional(),
     requiresApproval: z.boolean().optional(), notifyOnPublish: z.boolean().optional(), approvalNote: z.string().max(2000).nullable().optional(),
-    automaticMedia: z.object({ kind: z.enum(["image", "video", "gif"]) }).nullable().optional(),
+    automaticMedia: z.object({ kind: z.enum(["image", "video", "gif"]), brief: z.string().trim().max(2000).optional(), duration: z.union([z.literal(5), z.literal(10)]).optional(),
+        offeringId: z.string().max(40).optional(), cta: z.string().trim().max(120).optional(), endCard: z.boolean().optional() }).nullable().optional(),
     retryMedia: z.boolean().optional(),
     tiktokOptions: tiktokPostInput.optional(),
 });
@@ -89,10 +90,14 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
         const variants = body.variants ?? existing?.variants ?? {};
         const title = body.title ?? existing?.title ?? body.topic ?? "Untitled Post";
         const selectedMedia = publishNow ? null : body.automaticMedia !== undefined ? body.automaticMedia : existing?.automaticMedia ?? null;
-        const automaticMedia = selectedMedia ? { kind: selectedMedia.kind } : null;
+        // The Studio request (brief) is kept when a later edit only changes the kind; only video can last 10 seconds.
+        const kept = <K extends "brief" | "offeringId" | "cta" | "endCard">(key: K) => selectedMedia ? selectedMedia[key] ?? existing?.automaticMedia?.[key] : undefined;
+        const [mediaBrief, mediaOffering, mediaCta, mediaEndCard] = [kept("brief"), kept("offeringId"), kept("cta"), kept("endCard")];
+        const automaticMedia = selectedMedia ? { kind: selectedMedia.kind, ...(mediaBrief ? { brief: mediaBrief } : {}), ...(selectedMedia.kind === "video" && selectedMedia.duration === 10 ? { duration: 10 as const } : {}),
+            ...(mediaOffering ? { offeringId: mediaOffering } : {}), ...(mediaCta ? { cta: mediaCta } : {}), ...(mediaEndCard === false ? { endCard: false } : {}) } : null;
         const topic = body.topic ?? existing?.topic ?? "";
         const mediaLanguage = body.mediaLanguage ?? existing?.mediaLanguage;
-        const mediaSettingsChanged = !publishNow && (automaticMedia?.kind !== existing?.automaticMedia?.kind || !!(existing && automaticMedia && (mediaLanguage !== existing.mediaLanguage || topic !== existing.topic || title !== existing.title || baseContent !== existing.baseContent || brandId !== existing.brandId || JSON.stringify(platforms) !== JSON.stringify(existing.platforms))));
+        const mediaSettingsChanged = !publishNow && (automaticMedia?.kind !== existing?.automaticMedia?.kind || automaticMedia?.brief !== existing?.automaticMedia?.brief || automaticMedia?.duration !== existing?.automaticMedia?.duration || automaticMedia?.offeringId !== existing?.automaticMedia?.offeringId || automaticMedia?.cta !== existing?.automaticMedia?.cta || automaticMedia?.endCard !== existing?.automaticMedia?.endCard || !!(existing && automaticMedia && (mediaLanguage !== existing.mediaLanguage || topic !== existing.topic || title !== existing.title || baseContent !== existing.baseContent || brandId !== existing.brandId || JSON.stringify(platforms) !== JSON.stringify(existing.platforms))));
         let automaticMediaId = publishNow || mediaSettingsChanged ? null : existing?.automaticMediaId ?? null;
         if (mediaSettingsChanged && existing?.automaticMediaId) {
             const oldIndex = mediaIds.indexOf(existing.automaticMediaId);
@@ -165,8 +170,10 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
                         throw new WorkflowError("Media generation is already in progress.", 409);
                 }
                 const [workspace] = await tx.find(workspaces, eq("id", ctx.workspaceId), {});
-                const brief = buildBrandMediaBrief({ kind: automaticMedia.kind, topic, title, text: baseContent, platforms, workspaceName: workspace.name, brand, language: mediaLanguage });
-                const asset = await queueMedia(ctx.workspaceId, brandId, ctx.userId, brief, tx);
+                const product = promotedOffering(brand.intelligence ?? null, automaticMedia.offeringId, automaticMedia.brief ?? "");
+                const brief = buildBrandMediaBrief({ kind: automaticMedia.kind, request: automaticMedia.brief, product, topic, title, text: baseContent, platforms, workspaceName: workspace.name, brand, language: mediaLanguage });
+                const endCard = automaticMedia.kind === "video" && automaticMedia.endCard !== false ? closingCard(brand, product, automaticMedia) : null;
+                const asset = await queueMedia(ctx.workspaceId, brandId, ctx.userId, { ...brief, duration: automaticMedia.duration ?? 5, endCard }, tx);
                 await tx.update(mediaAssets, eq("id", asset.id), { title: `${brand.name} — ${title}`.slice(0, 300), altText: `${title} — ${brand.name}`.slice(0, 500) });
                 automaticMediaId = asset.id;
             }

@@ -36,6 +36,7 @@ Classification: **S** required at startup; **F** required when the relevant feat
 | `OPENAI_IMAGE_QUALITY` | O | `low`, `medium` (default) or `high`. Sets the cost per image; see the cost notes before raising it. |
 | `OPENAI_IMAGE_RESPONSE_MODEL` | O | Responses model for supported asynchronous image generation; existing default is `gpt-5.2`. |
 | `RUNWAY_API_KEY` | F, K | Managed video generation, also used in the GIF generation workflow. |
+| `RUNWAY_VIDEO_MODEL` | O | `gen4.5` (default): text-to-video, about USD 0.60 per 5 seconds; follows camera moves and transformations. `gen4_turbo`: animates a keyframe image drawn first with `OPENAI_IMAGE_MODEL`, about USD 0.07 + 0.25 per 5 seconds, needs `OPENAI_API_KEY`. Videos last 5 or 10 seconds (120 or 240 credits). |
 | `FFMPEG_PATH` | O | Explicit runtime-compatible executable override. Otherwise uses the traced `ffmpeg-static` binary; production does not silently fall back to PATH. |
 | `SMTP_URL` | F, K | Credential-bearing SMTP/SMTPS URL for verification, password recovery and email notifications. Requires `MAIL_FROM` when set. |
 | `MAIL_FROM` | F | Sender address/header, not a `mailto:` URL; needed for account email with SMTP. |

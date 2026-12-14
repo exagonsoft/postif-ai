@@ -200,6 +200,8 @@ export const AI_OPERATION_COSTS: Record<string, { label: string; credits: number
   brand_strategy: { label: "AI Brand Content Strategy", credits: 6 },
   brand_section: { label: "AI Brand Section Refresh", credits: 3 },
   media_blueprint: { label: "AI Visual Prompt & Alt-Text", credits: 6 },
+  // Rewrites a video or GIF request as a filmable shot; included in the video price, so it is not listed on pricing.
+  video_direction: { label: "AI Video Direction", credits: 0 },
   conversation_agent_test: { label: "AI Agent Sandbox Test", credits: 3 },
 };
 

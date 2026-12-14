@@ -14,7 +14,8 @@ export async function GET(req: Request) {
     const kind = z.enum(["image", "video", "gif"]).parse(url.searchParams.get("kind"));
     const brandId = z.coerce.number().int().positive().parse(url.searchParams.get("brandId"));
     step = "media_readiness";
-    return NextResponse.json({ ok: true, ...(await checkMediaGeneration(ctx.workspace.id, brandId, kind)) });
+    const duration = url.searchParams.get("duration") === "10" ? 10 : 5;
+    return NextResponse.json({ ok: true, ...(await checkMediaGeneration(ctx.workspace.id, brandId, kind, duration)) });
   } catch (error) {
     if (error instanceof WorkflowError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof z.ZodError) return NextResponse.json({ error: "Invalid media generation request." }, { status: 400 });
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getAuthContext();
     if (!ctx?.workspace || !ctx.activeBrand || ctx.memberRole === "viewer") return NextResponse.json({ error: "Generation permission required." }, { status: 403 });
-    const input = z.object({ prompt: z.string().trim().min(5).max(1000), kind: z.enum(["image", "video", "gif"]), aspectRatio: z.enum(["1:1", "16:9", "9:16"]) }).parse(await req.json());
+    const input = z.object({ prompt: z.string().trim().min(5).max(1000), kind: z.enum(["image", "video", "gif"]), aspectRatio: z.enum(["1:1", "16:9", "9:16"]), duration: z.union([z.literal(5), z.literal(10)]).optional() }).parse(await req.json());
     if (input.kind !== "image" && input.aspectRatio === "1:1") throw new WorkflowError("Choose landscape or portrait for video or GIF.");
     const asset = await queueMedia(ctx.workspace.id, ctx.activeBrand.id, ctx.user.id, input);
     return NextResponse.json({ ok: true, asset }, { status: 202 });

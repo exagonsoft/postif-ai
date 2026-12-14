@@ -99,7 +99,7 @@ export default async function PricingPage() {
             <span className="font-semibold text-violet-400">{t("public.pricing.text09")}</span>{" "}{t("public.pricing.text10")}</p>
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {Object.entries(AI_OPERATION_COSTS).map(([key, item]) => (
+            {Object.entries(AI_OPERATION_COSTS).filter(([, item]) => item.credits > 0).map(([key, item]) => (
               <div key={key} className="elevated-card rounded-2xl p-4">
                 <div className="text-xs font-semibold text-[var(--text-secondary)]">
                   {t(`public.operation.${key}`)}

@@ -156,6 +156,16 @@ test("regenerating a section replaces only that section; a full re-analysis keep
   assert.deepEqual(bi.mergeAnalysis(null, fresh), fresh);
 });
 
+test("logos are chosen by the customer: parsed safely and kept when sections are regenerated", () => {
+  const current = bi.parseBrandIntelligence({ identity: { logoMediaId: 7 }, offerings: [offering("Pinity", { logoMediaId: 9 }), offering("JALA", { logoMediaId: "x" })] });
+  assert.equal(current.identity.logoMediaId, 7);
+  assert.deepEqual(current.offerings.map(item => item.logoMediaId), [9, null], "only positive whole numbers are media IDs");
+  const offerings = bi.mergeSection(current, "offerings", [offering("Pinity", { description: "new" })]);
+  assert.equal(offerings.offerings[0].logoMediaId, 9, "a regenerated product keeps its logo");
+  assert.equal(bi.mergeSection(current, "identity", bi.parseBrandIntelligence({}).identity).identity.logoMediaId, 7);
+  assert.equal(bi.mergeAnalysis(current, bi.parseBrandIntelligence({ offerings: [offering("Pinity")] })).identity.logoMediaId, 7);
+});
+
 test("the content brief carries the profile, focuses on one offering when asked and works for older brands", () => {
   const profile = bi.parseBrandIntelligence({
     identity: { summary: { value: "Studio building games and business software.", source: "website" }, primaryIndustry: { value: "Software development", source: "website" }, secondaryIndustries: ["Video games"] },

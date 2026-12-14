@@ -2723,5 +2723,7 @@
   "public.operation.brand_section": "Regenerar una sección de marca con IA",
   "onboarding.stage.analysisPartial": "Sin terminar: {sections}",
   "onboarding.stage.sectionFailed": "Esta sección no se pudo generar esta vez. Regénerala o complétala tú.",
-  "customer.mediaDraft.videoNeedsManaged": "El video y los GIF con IA necesitan la IA gestionada. Con tu propia clave de OpenAI puedes generar imágenes y subir tu propio video más abajo."
+  "customer.mediaDraft.videoNeedsManaged": "El video y los GIF con IA necesitan la IA gestionada. Con tu propia clave de OpenAI puedes generar imágenes y subir tu propio video más abajo.",
+  "help.stepsCount": "{count} pasos",
+  "help.backToTop": "Volver a todas las guías"
 }

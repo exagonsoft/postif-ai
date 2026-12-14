@@ -115,4 +115,15 @@ export const platformIncidents = model<PlatformIncident>("platform_incidents", [
 }, false);
 platformIncidents.indexes.push({ status: 1, lastAt: -1 });
 
-export const workerCollections = [aiRequests, mediaReservations, workerStates, planningSchedules, planningRuns, workerNotices, platformIncidents];
+
+/**
+ * The synthesized voice-over of a video, made while the video model is still rendering and used once when the clip
+ * is finished; then deleted. Kept apart from media assets so audio bytes never travel with asset listings.
+ */
+export interface MediaNarration {
+  id: number; workspaceId: number; assetId: number; status: "ready" | "failed"; audio: unknown; seconds: number; createdAt: Date;
+}
+export const mediaNarrations = model<MediaNarration>("media_narrations", ["assetId"], () => ({ seconds: 0, audio: null, createdAt: new Date() }),
+  { assetId: integer, status: { enum: ["ready", "failed"] }, seconds: { bsonType: ["int", "long", "double"], minimum: 0 }, createdAt: date });
+
+export const workerCollections = [aiRequests, mediaReservations, workerStates, planningSchedules, planningRuns, workerNotices, platformIncidents, mediaNarrations];

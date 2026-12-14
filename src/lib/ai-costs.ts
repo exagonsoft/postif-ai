@@ -23,6 +23,8 @@ const VIDEO_USD = 0.6;
 const KEYFRAME_VIDEO_USD = 0.25;
 /** OpenAI web search tool call made by product research before a video (tokens are counted as text). */
 const WEB_SEARCH_USD = 0.01;
+/** Voice-over of one clip with gpt-4o-mini-tts (about USD 0.015 per minute of speech), rounded up. */
+const NARRATION_USD = 0.005;
 const RUNWAY_USD_PER_CREDIT = 0.01;
 /** The most a managed credit can cost us (video); every operation charges at least its cost at this rate. */
 export const MAX_USD_PER_CREDIT = 0.005;
@@ -54,10 +56,11 @@ export async function managedCosts(since: Date) {
       { $group: { _id: { workspaceId: "$workspaceId", model: "$model" }, tokens: { $sum: "$tokensEstimate" }, requests: { $sum: 1 },
         searches: { $sum: { $cond: [{ $eq: ["$operation", PRODUCT_RESEARCH_OPERATION] }, 1, 0] } } } },
     ]),
-    db.aggregate<{ _id: { workspaceId: number; type: string; keyframe?: boolean }; count: number; seconds?: number }>(mediaAssets, [
+    db.aggregate<{ _id: { workspaceId: number; type: string; keyframe?: boolean }; count: number; seconds?: number; narrated?: number }>(mediaAssets, [
       // Finished media is "ready"; media still being generated has already been sent to the provider.
       { $match: { generationCredits: { $gt: 0 }, generationStartedAt: { $gte: since }, generationStatus: { $in: ["processing", "ready"] } } },
-      { $group: { _id: { workspaceId: "$workspaceId", type: "$assetType", keyframe: { $toBool: { $ifNull: ["$keyframeJobId", false] } } }, count: { $sum: 1 }, seconds: { $sum: { $ifNull: ["$durationSeconds", 5] } } } },
+      { $group: { _id: { workspaceId: "$workspaceId", type: "$assetType", keyframe: { $toBool: { $ifNull: ["$keyframeJobId", false] } } }, count: { $sum: 1 }, seconds: { $sum: { $ifNull: ["$durationSeconds", 5] } },
+        narrated: { $sum: { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$narration", ""] } }, 0] }, 1, 0] } } } },
     ]),
     db.aggregate<{ _id: number; credits: number }>(aiUsageRecords, [
       { $match: { billingMode: "managed", createdAt: { $gte: since }, executionSource: { $nin: NOT_USAGE } } },
@@ -75,7 +78,7 @@ export async function managedCosts(since: Date) {
   for (const row of media) {
     const isImage = row._id.type === "image";
     // Video prices are per 5-second clip; longer clips cost proportionally more.
-    const cost = isImage ? row.count * imageUsd() : ((row.seconds ?? row.count * 5) / 5) * (row._id.keyframe ? KEYFRAME_VIDEO_USD : VIDEO_USD);
+    const cost = isImage ? row.count * imageUsd() : ((row.seconds ?? row.count * 5) / 5) * (row._id.keyframe ? KEYFRAME_VIDEO_USD : VIDEO_USD) + (row.narrated ?? 0) * NARRATION_USD;
     entry(row._id.workspaceId)[isImage ? "image" : "video"] += cost;
     if (isImage) { totals.image += cost; totals.images += row.count; } else { totals.video += cost; totals.videos += row.count; }
     // An image-first video also drew one OpenAI keyframe image.

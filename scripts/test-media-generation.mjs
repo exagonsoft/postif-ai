@@ -71,6 +71,10 @@ const KEYFRAME = "Medium close-up photograph of a young woman in a cyan sweater 
 const MOTION = "Slow push-in while she leans back and smiles, sunlight shifting softly across the desk.";
 const DIRECTED = "Slow dolly forward: a quiet green valley at dawn. Soft white clouds drift across the hills while light spreads over the grass. Warm golden light, calm mood, cinematic natural style.";
 let mockVideoBytes = Buffer.from("000000186674797069736f6d00000000", "hex");
+// Voice-over: what the director adds to its answer, and what the speech endpoint received and returns.
+let directionExtras = {};
+const speechBodies = [];
+let speechAudio = Buffer.alloc(0);
 globalThis.fetch = async (input, options) => {
   const url = String(input);
   if (url === "https://api.openai.com/v1/responses" && JSON.parse(options.body).tools?.[0]?.type === "web_search") {
@@ -93,8 +97,9 @@ globalThis.fetch = async (input, options) => {
     assert.match(body.messages[0].content, /follow it faithfully/i, "The first layer keeps the user's request");
     directionRequests.push(JSON.parse(body.messages[1].content));
     if (failDirection) return new Response(null, { status: 401 });
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ scene: DIRECTED, keyframe: KEYFRAME, motion: MOTION, altText: "Nubes sobre un valle verde al amanecer." }) } }], usage: { total_tokens: 300 } });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ scene: DIRECTED, keyframe: KEYFRAME, motion: MOTION, altText: "Nubes sobre un valle verde al amanecer.", ...directionExtras }) } }], usage: { total_tokens: 300 } });
   }
+  if (url === "https://api.openai.com/v1/audio/speech") { speechBodies.push(JSON.parse(options.body)); return new Response(speechAudio); }
   if (url === "https://api.dev.runwayml.com/v1/image_to_video") { animateBodies.push(JSON.parse(options.body)); return Response.json({ id: "test-video-task" }); }
   if (url === "https://api.dev.runwayml.com/v1/text_to_video") { videoCalls++; videoPrompts.push(JSON.parse(options.body).promptText); videoDurations.push(JSON.parse(options.body).duration); return Response.json({ id: "test-video-task" }); }
   if (url.endsWith("/tasks/test-video-task")) return Response.json({ status: "SUCCEEDED", output: ["https://media.example.test/test.mp4"] });
@@ -364,6 +369,45 @@ try {
   const [research] = await db.find(schema.aiUsageRecords, { workspaceId, operation: "AI Product Research" }, { sort: { id: -1 }, limit: 1 });
   assert.equal(research.creditsUsed, 0, "Research is included in the video price");
   assert.equal(research.tokensEstimate, 900);
+  // Voice-over: the director writes a script and a hook in the post's language; the voice is synthesized once and
+  // mixed in with burned-in captions, and the temporary audio is deleted when the clip is saved.
+  {
+    const { execFileSync } = await import("node:child_process");
+    const { resolveFfmpegPath } = await import("../src/lib/ffmpeg-path.ts");
+    const { mediaNarrations } = await import("../src/db/worker-schema.ts");
+    const ff = resolveFfmpegPath();
+    const make = args => execFileSync(ff, ["-nostdin", "-loglevel", "error", ...args, "pipe:1"], { maxBuffer: 1e8 });
+    const realClip = make(["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"]);
+    speechAudio = make(["-f", "lavfi", "-i", "sine=frequency=330:duration=2.5", "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3"]);
+    const previousBytes = mockVideoBytes;
+    mockVideoBytes = realClip;
+    directionExtras = { narration: "Tus pestañas, por fin en orden. ¡Prueba Pinity gratis en https://pinity.uk! 🚀", hook: "¿Demasiadas pestañas? #productividad" };
+    await db.update(schema.workspaces, { id: workspaceId }, { aiCreditsBalance: 500 });
+    const voiced = await queueMedia(workspaceId, brandId, userId, { prompt: "Un anuncio de Pinity", kind: "video", aspectRatio: "16:9" });
+    for (let pass = 0; pass < 4 && (await db.find(schema.mediaAssets, { id: voiced.id }))[0].generationStatus !== "ready"; pass++) await pollGeneration(voiced.id);
+    const done = (await db.find(schema.mediaAssets, { id: voiced.id }))[0];
+    assert.equal(done.generationStatus, "ready");
+    assert.equal(done.narration, "Tus pestañas, por fin en orden. ¡Prueba Pinity gratis en", "links, hashtags and emoji never reach the voice");
+    assert.equal(done.hook, "¿Demasiadas pestañas?");
+    assert.equal(speechBodies.length, 1, "The voice is synthesized once");
+    assert.equal(speechBodies[0].input, done.narration);
+    assert.equal(speechBodies[0].model, "gpt-4o-mini-tts");
+    const output = await readMedia(done);
+    const probe = (await import("node:child_process")).spawnSync(ff, ["-hide_banner", "-i", "pipe:0"], { input: output, encoding: "buffer" }).stderr.toString();
+    assert.match(probe, /Audio: aac/, "The finished clip carries the voice-over");
+    assert.equal(await db.count(mediaNarrations, { assetId: voiced.id }), 0, "The temporary audio is deleted once the clip is saved");
+    stored.push(done.storageKey);
+    // A failed voice never blocks the clip: it is finished silent.
+    speechAudio = Buffer.from("broken");
+    const silent = await queueMedia(workspaceId, brandId, userId, { prompt: "Otro anuncio de Pinity", kind: "video", aspectRatio: "16:9" });
+    for (let pass = 0; pass < 4 && (await db.find(schema.mediaAssets, { id: silent.id }))[0].generationStatus !== "ready"; pass++) await pollGeneration(silent.id);
+    const quiet = (await db.find(schema.mediaAssets, { id: silent.id }))[0];
+    assert.equal(quiet.generationStatus, "ready");
+    assert.doesNotMatch((await import("node:child_process")).spawnSync(ff, ["-hide_banner", "-i", "pipe:0"], { input: await readMedia(quiet), encoding: "buffer" }).stderr.toString(), /Audio:/);
+    stored.push(quiet.storageKey);
+    directionExtras = {};
+    mockVideoBytes = previousBytes;
+  }
   process.env.RUNWAY_VIDEO_MODEL = "gen4_turbo";
   await db.update(schema.workspaces, { id: workspaceId }, { aiCreditsBalance: 500 });
   const textVideosBefore = videoCalls;

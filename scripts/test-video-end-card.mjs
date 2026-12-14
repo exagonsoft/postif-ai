@@ -80,3 +80,37 @@ test("a landscape screenshot opens a vertical clip whole, over a blurred copy of
   assert.deepEqual(Object.values(await imagePreview(frame)).slice(1), [720, 1280]);
   await assert.rejects(imagePreview(Buffer.from("not an image")));
 });
+
+test("captions follow the voice: short lines, sentence breaks, timed by length", async () => {
+  const { captionChunks, captionTimings } = await import("../src/lib/video-end-card.ts");
+  const chunks = captionChunks("Tus pestañas, por fin en orden. Pinity las guarda en tableros visuales. ¡Pruébalo gratis!", 26);
+  assert.deepEqual(chunks, ["Tus pestañas,", "por fin en orden.", "Pinity las guarda en", "tableros visuales.", "¡Pruébalo gratis!"]);
+  assert.ok(chunks.every(chunk => chunk.length <= 26));
+  const timings = captionTimings(chunks, 4.6);
+  assert.equal(timings[0].from, 0.15);
+  assert.ok(Math.abs(timings.at(-1).to - 4.75) < 0.02, "the last caption ends with the speech");
+  for (let i = 1; i < timings.length; i++) assert.equal(timings[i].from, timings[i - 1].to);
+  const { fitNarration } = await import("../src/lib/video-direction.ts");
+  assert.equal(fitNarration("One two three. Four five six seven eight", 5), "One two three.");
+  assert.equal(fitNarration("One two three four five six seven", 4), "One two three four.");
+  assert.equal(fitNarration("Short one.", 11), "Short one.");
+});
+
+test("a clip gets its hook, captions and voice-over in one pass, with and without the closing card", async () => {
+  const { composeVideo } = await import("../src/lib/video-end-card.ts");
+  const video = await clip("720x1280", 4);
+  const audio = await make(["-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3"]);
+  const narration = { audio, seconds: 5, text: "Your tabs, finally organized. Pinity keeps them on visual boards. Try it free!" };
+  const hook = "Too many tabs? \"Fix it\" now: 100%";
+  const voiced = await composeVideo(video, { portrait: true, hook, narration });
+  assert.ok(Math.abs(await seconds(voiced) - 4) < 0.3, "no card: the clip keeps its length");
+  const streams = spawnSync(ffmpeg, ["-hide_banner", "-i", "pipe:0"], { input: voiced, encoding: "buffer" }).stderr.toString();
+  assert.match(streams, /Audio: aac/, "the voice is mixed in");
+  const full = await composeVideo(video, { portrait: true, hook, narration, card, logo: null });
+  assert.ok(Math.abs(await seconds(full) - 6.5) < 0.3, "clip + closing card");
+  assert.match(spawnSync(ffmpeg, ["-hide_banner", "-i", "pipe:0"], { input: full, encoding: "buffer" }).stderr.toString(), /Audio: aac/);
+  // Only a hook (the voice failed): still finished, silent.
+  const hooked = await composeVideo(video, { portrait: false, hook: "Meet Pinity" });
+  assert.doesNotMatch(spawnSync(ffmpeg, ["-hide_banner", "-i", "pipe:0"], { input: hooked, encoding: "buffer" }).stderr.toString(), /Audio:/);
+  assert.equal(await composeVideo(video, { portrait: true, hook: "  ", narration: null, card: null }), video, "nothing to add");
+});

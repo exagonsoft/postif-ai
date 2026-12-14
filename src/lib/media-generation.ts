@@ -16,7 +16,9 @@ import { withWorkerDeadline } from "./worker-network";
 import { mediaDiagnostic } from "./media-diagnostics";
 import { getMediaStorageConfig } from "./media-storage-config";
 import { directVideoPrompt, fallbackDirection } from "./video-direction";
-import { appendEndCard, type EndCard } from "./video-end-card";
+import { composeVideo, type EndCard } from "./video-end-card";
+import { discardNarration, prepareNarration, readyNarration } from "./video-narration";
+import { mediaNarrations } from "@/db/worker-schema";
 import { researchProduct } from "./product-research";
 import { composeOpeningFrame, imagePreview } from "./video-frame";
 import { fetchPublicImage } from "./website-snapshot";
@@ -235,12 +237,16 @@ async function directQueuedVideo(found: MediaAssetsDocument, model: string, dead
   let plan = fallbackDirection(asset.prompt, kind);
   let frame = -1;
   let altText = asset.altText;
+  let narration: string | null = null;
+  let hook: string | null = null;
   try {
     const direction = await directVideoPrompt({ workspaceId: asset.workspaceId, assetId: asset.id, kind: asset.assetType as "video" | "gif",
       aspectRatio: asset.aspectRatio, durationSeconds: asset.durationSeconds ?? 5, request: asset.prompt, productFacts: asset.productFacts ?? "", brand: brand ?? null, deadline: deadline - 1000, pictures });
     plan = direction;
     frame = direction.frame;
     altText = direction.altText || altText;
+    narration = direction.narration || null;
+    hook = direction.hook || null;
     mediaDiagnostic("direction", { kind: asset.assetType, result: "directed" });
   } catch {
     mediaDiagnostic("direction", { kind: asset.assetType, result: "fallback" });
@@ -248,7 +254,7 @@ async function directQueuedVideo(found: MediaAssetsDocument, model: string, dead
   const productFrameUrl = pictures[frame]?.url ?? null;
   mediaDiagnostic("frame", { kind: asset.assetType, pictures: pictures.length, result: productFrameUrl ? "product_picture" : "text_only" });
   const [updated] = await db.update(mediaAssets, { id: asset.id, generationStatus: "queued", providerJobId: null },
-    { providerPrompt: imageFirst ? plan.motion : plan.scene, keyframePrompt: imageFirst ? plan.keyframe : null, motionPrompt: productFrameUrl ? `${plan.motion.replace(/[.\s]*$/, ".")} ${PRODUCT_FRAME_GUARD}` : null, productFrameUrl, altText });
+    { providerPrompt: imageFirst ? plan.motion : plan.scene, keyframePrompt: imageFirst ? plan.keyframe : null, motionPrompt: productFrameUrl ? `${plan.motion.replace(/[.\s]*$/, ".")} ${PRODUCT_FRAME_GUARD}` : null, productFrameUrl, altText, narration, hook });
   if (!updated || !hasTime(deadline, productFrameUrl ? 9000 : 7000)) return null;
   return updated;
 }
@@ -315,27 +321,36 @@ async function advanceImageFirstVideo(asset: MediaAssetsDocument, reservation: M
   mediaDiagnostic("keyframe", { kind: asset.assetType, result: "animated" });
   return true;
 }
+/** Whether the finished clip gets anything added by the app: closing card, opening hook or voice-over. */
+const needsFinishing = (asset: MediaAssetsDocument) => asset.assetType === "video" && !!(asset.endCard || asset.hook || asset.narration);
 /**
- * Appends the closing card (logo, name, call to action, link). A slow composition is retried with the same saved
- * Runway task; any other failure keeps the paid video without the card rather than losing it.
+ * Finishes the clip in one pass: opening hook, voice-over with captions, and the closing card (logo, name, call to
+ * action, link). A slow composition is retried with the same saved Runway task; any other failure keeps the paid
+ * video as it came rather than losing it.
  */
-async function withEndCard(video: Buffer, asset: MediaAssetsDocument, deadline: number) {
-  // The product's own page title gives its real spelling ("pinity.uk" was read as "Pinity", the site says "PinitY").
-  const titled = asset.productFacts?.match(/^Title: ([^\n—–|\-:]+)/m)?.[1]?.trim();
-  const card = titled && titled.toLowerCase() === asset.endCard!.name.toLowerCase() ? { ...asset.endCard!, name: titled } : asset.endCard!;
-  const [image] = card.logoMediaId ? await db.find(mediaAssets, { id: card.logoMediaId, workspaceId: asset.workspaceId, assetType: "image", generationStatus: "ready" }) : [];
-  // A logo chosen in the brand profile wins; otherwise the one found on the product's website.
-  const logo = image?.storageKey ? await readMedia(image).catch(() => null)
-    : asset.productLogoUrl ? (await fetchPublicImage(asset.productLogoUrl, Math.min(Date.now() + 2500, deadline - 6500)).catch(() => null))?.bytes ?? null : null;
+async function finishVideo(video: Buffer, asset: MediaAssetsDocument, deadline: number) {
+  let card = asset.endCard ?? null;
+  let logo: Buffer | null = null;
+  if (card) {
+    // The product's own page title gives its real spelling ("pinity.uk" was read as "Pinity", the site says "PinitY").
+    const titled = asset.productFacts?.match(/^Title: ([^\n—–|\-:]+)/m)?.[1]?.trim();
+    if (titled && titled.toLowerCase() === card.name.toLowerCase()) card = { ...card, name: titled };
+    const [image] = card.logoMediaId ? await db.find(mediaAssets, { id: card.logoMediaId, workspaceId: asset.workspaceId, assetType: "image", generationStatus: "ready" }) : [];
+    // A logo chosen in the brand profile wins; otherwise the one found on the product's website.
+    logo = image?.storageKey ? await readMedia(image).catch(() => null)
+      : asset.productLogoUrl ? (await fetchPublicImage(asset.productLogoUrl, Math.min(Date.now() + 2500, deadline - 6500)).catch(() => null))?.bytes ?? null : null;
+  }
+  const voice = asset.narration ? await readyNarration(asset.id) : null;
   try {
-    const composed = await appendEndCard(video, card, { portrait: asset.aspectRatio === "9:16", logo, deadline: deadline - 1500 });
-    mediaDiagnostic("end_card", { result: logo ? "with_logo" : "text_only" });
+    const composed = await composeVideo(video, { portrait: asset.aspectRatio === "9:16", card, logo, hook: asset.hook,
+      narration: voice && asset.narration ? { ...voice, text: asset.narration } : null, deadline: deadline - 1500 });
+    mediaDiagnostic("finish", { card: card ? logo ? "with_logo" : "text_only" : "none", hook: !!asset.hook, voice: !!voice });
     return composed;
   } catch (error) {
     // A first timeout is retried on the next pass with the same paid video (the worker records it in generationError);
     // a second one delivers the video without the card rather than retrying it forever on a slow server.
     if (error instanceof Error && error.name === "TimeoutError" && !asset.generationError) throw error;
-    mediaDiagnostic("end_card", { result: error instanceof Error && error.name === "TimeoutError" ? "timed_out" : "failed" });
+    mediaDiagnostic("finish", { result: error instanceof Error && error.name === "TimeoutError" ? "timed_out" : "failed" });
     return video;
   }
 }
@@ -417,14 +432,24 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
           if (!response.ok) throw new Error(`Video status returned HTTP ${response.status}.`);
           const data = await response.json();
           if (["FAILED", "CANCELLED"].includes(data.status)) throw new Error("Video provider reported a failed generation.");
-          if (data.status !== "SUCCEEDED" || !hasTime(deadline, asset.endCard ? 9000 : 5000)) continue;
+          // The voice-over is made while the video model renders; if the clip is faster, one pass makes it first.
+          if (data.status !== "SUCCEEDED") {
+            if (asset.narration && hasTime(deadline, 6000)) await prepareNarration(asset, deadline - 1000);
+            continue;
+          }
+          if (asset.narration && !(await db.find(mediaNarrations, { assetId: asset.id }, { projection: { id: 1 }, limit: 1 })).length) {
+            if (hasTime(deadline, 6000)) await prepareNarration(asset, deadline - 1000, { final: true });
+            continue;
+          }
+          if (!hasTime(deadline, needsFinishing(asset) ? 9000 : 5000)) continue;
           const url = new URL(data.output?.[0]);
           if (url.protocol !== "https:") throw new Error("Invalid generated video URL.");
           const download = await fetch(url, { signal: deadlineSignal(deadline - 2000, 6000) });
           const video = await readLimitedResponse(download);
           if (asset.assetType === "gif") await verifyGifEncoder({ deadline });
-          const output = asset.assetType === "gif" ? await videoToGif(video, { deadline: deadline - 1500 }) : asset.endCard ? await withEndCard(video, asset, deadline) : video;
+          const output = asset.assetType === "gif" ? await videoToGif(video, { deadline: deadline - 1500 }) : needsFinishing(asset) ? await finishVideo(video, asset, deadline) : video;
           await saveGeneratedMedia(asset, reservation, output);
+          if (asset.narration) await discardNarration(asset.id);
         }
         processed++;
       } catch (error) {
@@ -438,6 +463,7 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
           ? "Provider submission timed out within the hosting budget. Credits returned; provider usage is uncertain. Verify the provider before retrying."
           : error instanceof Error ? error.message : "Generation failed.";
         await db.transaction(tx => refundAsset(tx, asset, message));
+        if (asset.narration) await discardNarration(asset.id);
       }
     }
     return processed;

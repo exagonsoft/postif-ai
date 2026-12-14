@@ -4,6 +4,9 @@ import { billingSubscriptions, billingPayments } from "@/db/billing-schema";
 import { workerStates } from "@/db/worker-schema";
 import { creditPackOrders, manualPaymentRequests } from "@/db/payment-schema";
 import { aiSpendGuard } from "@/db/ai-cost-schema";
+import { countOpenIncidents } from "./platform-incidents";
+import { grantTrialCredits } from "./trial-credits";
+import { billingCreditLots } from "@/db/billing-schema";
 import type { PlatformAttention } from "./platform-admin-navigation";
 import { getPayPalEnvironment } from "./paypal";
 import { currentLedgers } from "./payments/ledger";
@@ -61,13 +64,14 @@ export async function getWorkerSummary(actor: PlatformActor) {
  */
 export async function getPlatformAttention(): Promise<PlatformAttention> {
   try {
-    const [plans, packs, failedJobs, guard] = await Promise.all([
+    const [plans, packs, failedJobs, guard, incidents] = await Promise.all([
       db.count(manualPaymentRequests, { status: "pending" }), db.count(creditPackOrders, { provider: "manual", status: "pending" }),
       db.count(publishingJobs, { status: "failed" }), db.find(aiSpendGuard, { key: "global" }, { projection: { state: 1 } }),
+      countOpenIncidents(),
     ]);
-    return { payments: plans + packs, failedJobs, aiPaused: guard[0]?.state === "paused" };
+    return { payments: plans + packs, failedJobs, aiPaused: guard[0]?.state === "paused", incidents };
   } catch {
-    return { payments: 0, failedJobs: 0, aiPaused: false };
+    return { payments: 0, failedJobs: 0, aiPaused: false, incidents: 0 };
   }
 }
 export async function getPlatformOverview(actor: PlatformActor) {
@@ -158,6 +162,30 @@ export async function updatePlatformFlag(actor: PlatformActor, input: { flagId: 
     return { id: updated.id, key: updated.key, enabled: updated.enabled };
   });
 }
+/**
+ * Support goodwill: an operator returns credits to a workspace (for example for a finished clip that came out unusable).
+ * They are added as a permanent lot, so a monthly allowance reset never removes them, and recorded with the reason.
+ */
+export async function returnWorkspaceCredits(actor: PlatformActor, input: { workspaceId: unknown; credits: unknown; reason: unknown }) {
+  const operator = requirePlatformAdmin(actor);
+  const workspaceId = Number(input.workspaceId), credits = Number(input.credits);
+  const reason = typeof input.reason === "string" ? input.reason.replace(/\s+/g, " ").trim() : "";
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) throw new WorkflowError("Invalid workspace.");
+  if (!Number.isSafeInteger(credits) || credits < 1 || credits > 2000) throw new WorkflowError("Return between 1 and 2,000 credits.");
+  if (reason.length < 5 || reason.length > 300) throw new WorkflowError("Explain the reason in 5 to 300 characters.");
+  return db.transaction(async tx => {
+    const [workspace] = await tx.find(workspaces, { id: workspaceId }, { lock: true });
+    if (!workspace) throw new WorkflowError("Workspace not found.", 404);
+    if (!Number.isSafeInteger(workspace.aiCreditsBalance + credits)) throw new WorkflowError("AI credit balance overflow.", 409);
+    await tx.insert(billingCreditLots, { workspaceId, key: `support:${crypto.randomUUID()}`, paymentKey: null, carriedEpoch: null, remaining: credits });
+    await tx.update(workspaces, { id: workspaceId }, { aiCreditsBalance: workspace.aiCreditsBalance + credits });
+    await tx.insert(aiUsageRecords, { workspaceId, userId: operator.id, operation: `Credits returned by support (${credits} credits)`, billingMode: "managed",
+      creditsUsed: -credits, model: "support", executionSource: "support_credit", tokensEstimate: 0 });
+    await tx.insert(auditLogs, { workspaceId, actorEmail: operator.email, action: "admin.credits_returned", resourceType: "workspace",
+      resourceId: String(workspaceId), metadata: { credits, reason, actorUserId: operator.id } });
+    return { workspaceId, credits, balance: workspace.aiCreditsBalance + credits };
+  });
+}
 /** Manual fallback for when SMTP is unavailable: an operator attests that the person controls the address. */
 export async function markUserEmailVerified(actor: PlatformActor, input: { userId: unknown }) {
   const operator = requirePlatformAdmin(actor);
@@ -168,6 +196,7 @@ export async function markUserEmailVerified(actor: PlatformActor, input: { userI
     if (!user) throw new WorkflowError("Account not found.", 404);
     if (user.emailVerified) return { id: user.id, emailVerified: true, changed: false };
     await tx.update(users, { id: userId }, { emailVerified: true });
+    await grantTrialCredits(tx, userId, operator.email);
     await tx.insert(auditLogs, { workspaceId: null, actorEmail: operator.email, action: "admin.email_marked_verified",
       resourceType: "user", resourceId: String(userId), metadata: { actorUserId: operator.id } });
     return { id: user.id, emailVerified: true, changed: true };

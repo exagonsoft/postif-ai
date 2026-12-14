@@ -24,4 +24,4 @@ export const PLATFORM_ADMIN_NAV: readonly NavItem[] = PLATFORM_ADMIN_GROUPS.flat
 export type PlatformAdminHref = NavItem["href"];
 
 /** What needs the operator's attention, shown as badges in the navigation. */
-export interface PlatformAttention { payments: number; failedJobs: number; aiPaused: boolean }
+export interface PlatformAttention { payments: number; failedJobs: number; aiPaused: boolean; incidents: number }

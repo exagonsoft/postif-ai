@@ -15,6 +15,7 @@ import { hasTime, workerBudgetMs, type WorkerOptions } from "./worker-budget";
 import { withWorkerDeadline } from "./worker-network";
 import { cleanupExpiredMediaUploads } from "./media-upload-intents";
 import { processConversationEvents } from "./conversation-runtime";
+import { recordIncident } from "./platform-incidents";
 
 /**
  * Failures that should alert operators. Items only the customer can fix (reported as actionNeeded, such as a
@@ -74,15 +75,19 @@ export async function runWorkerSweep() {
       try {
         const result = await withWorkerDeadline(phaseDeadline, () => phase.run({ deadline: phaseDeadline }));
         const partial = platformFailures(result) > 0;
-        if (partial) failed = true;
+        if (partial) {
+          failed = true;
+          await recordIncident({ source: "worker", key: `phase:${phase.name}:degraded`, message: `Worker phase ${phase.name} reported ${platformFailures(result)} platform failure(s).` });
+        }
         results[phase.name] = { status: partial ? "degraded" : "completed", result };
         await db.update(workerStates, { key: `phase:${phase.name}`, token }, {
           status: partial ? "degraded" : "completed", heartbeatAt: new Date(), completedAt: new Date(), result,
         });
-      } catch {
+      } catch (error) {
         failed = true;
         results[phase.name] = { status: "failed" };
         console.error("Worker phase failed", { phase: phase.name });
+        await recordIncident({ source: "worker", key: `phase:${phase.name}:failed`, message: error instanceof Error ? `${error.name}: ${error.message}` : String(error) });
         await db.update(workerStates, { key: `phase:${phase.name}`, token }, {
           status: "failed", heartbeatAt: new Date(), completedAt: new Date(), error: "Phase failed. Inspect private application logs and configuration.",
         });

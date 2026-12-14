@@ -3,7 +3,7 @@ export const LEGAL_DOCUMENTS = {
     path: "/privacy",
     sections: [
       "operator", "data", "accounts", "workspaces", "social", "credentials",
-      "content", "analytics", "ai", "ai-modes", "ai-providers", "billing",
+      "content", "analytics", "ai", "research", "ai-modes", "ai-providers", "billing",
       "notifications", "cookies", "providers", "retention", "deletion",
       "security", "transfers", "rights", "children", "changes",
     ],
@@ -12,7 +12,7 @@ export const LEGAL_DOCUMENTS = {
     path: "/terms",
     sections: [
       "operator", "eligibility", "accounts", "plans", "billing", "cancellation",
-      "refunds", "ai-modes", "credits", "ai-content", "ownership", "acceptable-use",
+      "refunds", "ai-modes", "credits", "ai-content", "ownership", "promoted-products", "acceptable-use",
       "social", "automation", "publishing", "suspension", "export-deletion",
       "intellectual-property", "availability", "liability", "changes-law",
     ],

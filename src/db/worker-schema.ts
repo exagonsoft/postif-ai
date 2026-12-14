@@ -99,4 +99,20 @@ export const workerNotices = model<WorkerNotice>("worker_notices", ["key"], () =
 });
 workerNotices.indexes.push({ status: 1, availableAt: 1 });
 
-export const workerCollections = [aiRequests, mediaReservations, workerStates, planningSchedules, planningRuns, workerNotices];
+/**
+ * One row per distinct platform failure (source plus a stable key), counted while it repeats. Operators are emailed
+ * when it first opens and again at most every few hours while it keeps happening; resolving it closes the row and the
+ * next occurrence opens it again. Messages are sanitized summaries: never request bodies, tokens or customer content.
+ */
+export interface PlatformIncident {
+  id: number; key: string; source: string; message: string; status: "open" | "resolved";
+  count: number; firstAt: Date; lastAt: Date; lastAlertAt: Date | null; resolvedAt: Date | null; resolvedBy: string | null;
+}
+export const platformIncidents = model<PlatformIncident>("platform_incidents", ["key"], () => ({
+  status: "open", count: 0, firstAt: new Date(), lastAt: new Date(), lastAlertAt: null, resolvedAt: null, resolvedBy: null,
+}), { key: text, source: text, message: text, status: { enum: ["open", "resolved"] }, count: integer, firstAt: date, lastAt: date,
+  lastAlertAt: { bsonType: ["date", "null"] }, resolvedAt: { bsonType: ["date", "null"] }, resolvedBy: nullableText,
+}, false);
+platformIncidents.indexes.push({ status: 1, lastAt: -1 });
+
+export const workerCollections = [aiRequests, mediaReservations, workerStates, planningSchedules, planningRuns, workerNotices, platformIncidents];

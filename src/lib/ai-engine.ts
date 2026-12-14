@@ -1,4 +1,5 @@
 import { assertManagedAiAvailable } from "./ai-costs";
+import { effectiveAiMode } from "./trial-credits";
 import { z } from "zod";
 import { db } from "@/db";
 import { aiConfigurations, aiUsageRecords, workspaces, type PlatformVariant } from "@/db/schema";
@@ -172,7 +173,7 @@ async function execute<T>(workspaceId: number, userId: number | undefined, opera
     if (operation === "agent_strategy" && !plan.autopilotEnabled) throw new WorkflowError("Planning requires a current Pro or Agency subscription.", 403);
     if (operation === "campaign_blueprint" && !plan.campaignsEnabled) throw new WorkflowError("Campaigns are not included in your current plan.", 403);
     const [configuration] = await tx.find(aiConfigurations, { workspaceId });
-    const mode = plan.allowsConfigurableAiMode ? configuration?.mode ?? workspace.aiBillingMode : plan.defaultAiMode;
+    const mode = effectiveAiMode(plan, workspace, configuration);
     if (!["byok", "managed"].includes(mode)) throw new Error("Invalid AI billing mode.");
     if (mode === "managed") await assertManagedAiAvailable(tx);
     const apiKey = mode === "byok"

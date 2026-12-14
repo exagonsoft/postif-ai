@@ -4,6 +4,7 @@ import { accountEmailLimits, accountTokens } from "@/db/account-schema";
 import { generateSessionToken, hashPassword, hashToken } from "./crypto";
 import { WorkflowError } from "./post-policy";
 import { mailReadiness, renderMail, sendMail } from "./mailer";
+import { grantTrialCredits } from "./trial-credits";
 import { translate } from "@/i18n/config";
 import { DEFAULT_LOCALE, type Locale } from "@/i18n/locale";
 
@@ -68,10 +69,12 @@ export async function completeAccountAction(rawToken: string, purpose: Purpose, 
     await tx.find(users, { id: token.userId }, { lock: true });
     if (passwordHash) {
       await tx.update(users, { id: token.userId }, { passwordHash, emailVerified: true });
+      await grantTrialCredits(tx, token.userId, "account-verification");
       await tx.remove(sessions, { userId: token.userId });
       await tx.remove(accountTokens, { userId: token.userId });
     } else {
       await tx.update(users, { id: token.userId }, { emailVerified: true });
+      await grantTrialCredits(tx, token.userId, "account-verification");
       await tx.remove(accountTokens, { tokenHash: token.tokenHash });
     }
     return { ok: true };

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { checkWorkerHeartbeat } from "@/lib/platform-incidents";
 import { redirect } from "next/navigation";
 import { AlertTriangle, ArrowRight, CheckCircle2 } from "lucide-react";
 import { getAuthContext } from "@/lib/auth";
@@ -21,6 +22,8 @@ export default async function OperatorAdminConsolePage() {
   const { t, formatNumber } = await getServerI18n();
   const actor = await getAuthContext();
   if (actor?.user.systemRole !== "operator") redirect("/app");
+  // The worker cannot report its own absence; checking here opens (or clears) the incident before it is counted.
+  await checkWorkerHeartbeat().catch(() => null);
   const [overview, attention, costs, checkout] = await Promise.all([
     getPlatformOverview(actor),
     getPlatformAttention(),
@@ -34,6 +37,13 @@ export default async function OperatorAdminConsolePage() {
       href: "/app/admin/ai-costs",
       tone: "bad",
       text: t("admin.attention.aiPaused"),
+    },
+    attention.incidents > 0 && {
+      href: "/app/admin/operations",
+      tone: "bad",
+      text: t("admin.attention.incidents", {
+        count: formatNumber(attention.incidents),
+      }),
     },
     attention.payments > 0 && {
       href: "/app/admin/payments",

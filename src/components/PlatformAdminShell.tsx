@@ -123,6 +123,14 @@ export function PlatformAdminShell({
           count: attention.payments,
         }),
       };
+    if (href === "/app/admin/operations" && attention?.incidents)
+      return {
+        text: String(attention.incidents),
+        tone: "rose",
+        label: t("admin.attention.incidentsBadge", {
+          count: attention.incidents,
+        }),
+      };
     if (href === "/app/admin/operations" && attention?.failedJobs)
       return {
         text: String(attention.failedJobs),

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthContext } from "@/lib/auth";
-import { markUserEmailVerified, requirePlatformAdmin, updatePlatformFlag } from "@/lib/platform-admin";
+import { markUserEmailVerified, requirePlatformAdmin, returnWorkspaceCredits, updatePlatformFlag } from "@/lib/platform-admin";
 import { createPlatformOperator } from "@/lib/operator-accounts";
 import { WorkflowError } from "@/lib/post-policy";
 
@@ -31,6 +31,11 @@ export async function POST(req: Request) {
       if (Object.keys(body).some(key => !["action", "userId"].includes(key))) throw new WorkflowError("Invalid account fields.");
       const user = await markUserEmailVerified(context, { userId: body.userId });
       return NextResponse.json({ ok: true, user });
+    }
+    if (body.action === "return_credits") {
+      if (Object.keys(body).some(key => !["action", "workspaceId", "credits", "reason"].includes(key))) throw new WorkflowError("Invalid credit fields.");
+      const result = await returnWorkspaceCredits(context, { workspaceId: body.workspaceId, credits: body.credits, reason: body.reason });
+      return NextResponse.json({ ok: true, ...result });
     }
     throw new WorkflowError("Invalid admin action.");
   } catch (error) {

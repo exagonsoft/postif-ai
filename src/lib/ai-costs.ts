@@ -37,7 +37,7 @@ export function imageUsd() {
 }
 const round = (value: number) => Math.round(value * 100) / 100;
 /** Credit movements that are purchases, not AI usage. */
-const NOT_USAGE = ["credit_pack", "credit_pack_reversal"];
+const NOT_USAGE = ["credit_pack", "credit_pack_reversal", "trial_credits", "support_credit"];
 
 type Actor = { user: { id: number; email: string; systemRole?: string } } | null;
 function requireOperator(actor: Actor) {

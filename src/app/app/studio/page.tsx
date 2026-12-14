@@ -38,6 +38,7 @@ export default async function AIContentStudioPage() {
         isTeamWorkspace={isTeamWorkspace}
         memberRole={ctx.memberRole}
         videoGeneration={videoGeneration}
+        videoNeedsPaidPlan={ctx.workspace.planSlug === "free"}
         pendingMediaDraft={pending?.automaticMediaId ? { postId: pending.id, assetId: pending.automaticMediaId, title: pending.title } : null}
         brands={ctx.brands.map((b) => ({
           id: b.id,

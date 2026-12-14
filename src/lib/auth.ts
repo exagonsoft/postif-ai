@@ -5,6 +5,7 @@ import { users, sessions, workspaces, workspaceMembers, brands, } from "@/db/sch
 import { eq, gt, and } from "@/db/filters";
 import { hashToken } from "./crypto";
 import { getWorkspaceEntitlements } from "./entitlements";
+import { workspaceAiMode } from "./trial-credits";
 export const SESSION_COOKIE_NAME = "postifai_session";
 async function loadAuthContext() {
     const cookieStore = await cookies();
@@ -46,7 +47,7 @@ async function loadAuthContext() {
     const entitlement = await getWorkspaceEntitlements(selectedWorkspace.id);
     return {
         user: currentUser,
-        workspace: { ...selectedWorkspace, planSlug: entitlement.plan.slug, aiBillingMode: entitlement.plan.allowsConfigurableAiMode ? selectedWorkspace.aiBillingMode : entitlement.plan.defaultAiMode },
+        workspace: { ...selectedWorkspace, planSlug: entitlement.plan.slug, aiBillingMode: await workspaceAiMode(db, entitlement.plan, selectedWorkspace) },
         workspaces: userWorkspaces,
         brands: workspaceBrands,
         activeBrand: workspaceBrands[0] || null,

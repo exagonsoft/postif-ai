@@ -39,7 +39,7 @@ export default async function BillingUsagePage() {
     const manualLedger = isManualLedger(subscription?.environment);
     const [pendingIntent] = subscription?.pendingIntentId ? await db.find(billingIntents, { id: subscription.pendingIntentId, workspaceId: ctx.workspace.id }) : [];
     const readiness = await getCheckoutReadiness(settings);
-    const mode = entitlements.plan.allowsConfigurableAiMode ? ctx.workspace.aiBillingMode : entitlements.plan.defaultAiMode;
+    const mode = ctx.workspace.aiBillingMode;
     return (<div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">

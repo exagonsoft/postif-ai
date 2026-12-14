@@ -20,6 +20,7 @@ import { appendEndCard, type EndCard } from "./video-end-card";
 import { researchProduct } from "./product-research";
 import { composeOpeningFrame, imagePreview } from "./video-frame";
 import { fetchPublicImage } from "./website-snapshot";
+import { effectiveAiMode } from "./trial-credits";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 function assertMediaStorageConfigured() {
@@ -30,7 +31,7 @@ async function resolveMediaMode(connection: Pick<Transaction, "find">, workspace
   const { plan } = await getWorkspaceEntitlements(workspaceId, connection as Transaction);
   const [config] = await connection.find(aiConfigurations, { workspaceId });
   const [workspace] = await connection.find(workspaces, { id: workspaceId });
-  return { config, mode: plan.allowsConfigurableAiMode ? config?.mode ?? workspace?.aiBillingMode : plan.defaultAiMode };
+  return { config, plan, mode: effectiveAiMode(plan, workspace, config) };
 }
 /** Whether this workspace can generate video and GIFs: only with Managed AI and a configured video provider. */
 /**
@@ -50,12 +51,14 @@ function imageFirstReady() {
   return !!process.env.OPENAI_API_KEY && backgroundImageModelSupported(configuredImageModel());
 }
 export async function videoGenerationAvailable(workspaceId: number) {
-  const { mode } = await resolveMediaMode(db, workspaceId);
-  return mode === "managed" && !!process.env.RUNWAY_API_KEY && (!imageFirstVideo(runwayVideoModel()) || imageFirstReady());
+  const { mode, plan } = await resolveMediaMode(db, workspaceId);
+  return mode === "managed" && plan.slug !== "free" && !!process.env.RUNWAY_API_KEY && (!imageFirstVideo(runwayVideoModel()) || imageFirstReady());
 }
 async function mediaPayer(tx: Transaction, workspaceId: number, kind: string) {
-  const { config, mode } = await resolveMediaMode(tx, workspaceId);
+  const { config, mode, plan } = await resolveMediaMode(tx, workspaceId);
   if (!["byok", "managed"].includes(mode)) throw new WorkflowError("Invalid AI billing mode.", 409);
+  // Trial credits cover text and images; video and GIFs (the real cost) are part of the paid plans.
+  if (kind !== "image" && plan.slug === "free") throw new WorkflowError("AI video and GIFs are included in the paid plans. No credits were charged.", 403);
   if (kind !== "image" && mode === "byok") throw new WorkflowError("BYOK video/GIF generation is not supported. No managed provider will be charged.", 409);
   const billingMode = mode as "byok" | "managed";
   const raw = kind === "image" ? billingMode === "byok" ? config?.encryptedApiKey : process.env.OPENAI_API_KEY : process.env.RUNWAY_API_KEY;

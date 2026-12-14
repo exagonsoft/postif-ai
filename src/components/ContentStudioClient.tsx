@@ -56,6 +56,7 @@ export function ContentStudioClient({
   isTeamWorkspace,
   memberRole,
   videoGeneration = true,
+  videoNeedsPaidPlan = false,
   pendingMediaDraft = null,
 }: {
   brands: BrandOption[];
@@ -64,6 +65,8 @@ export function ContentStudioClient({
   memberRole: string;
   /** False when the workspace cannot generate video or GIFs (its own OpenAI key, or no video provider). */
   videoGeneration?: boolean;
+  /** Free workspaces (including the trial) generate text and images; video and GIF need a paid plan. */
+  videoNeedsPaidPlan?: boolean;
   /** A generation started earlier (before a reload or in another visit) that is still running. */
   pendingMediaDraft?: { postId: number; assetId: number; title: string } | null;
 }) {
@@ -679,7 +682,7 @@ export function ContentStudioClient({
           </div>}
           {videoGeneration && automaticMedia?.kind === "video" && <label className="flex items-start gap-2 text-xs"><input type="checkbox" data-end-card checked={endCard} disabled={generating || !!mediaDraft || !!pendingMediaRequest} onChange={event => setEndCard(event.target.checked)} className="mt-0.5" /><span><span className="font-bold">{t("customer.mediaDraft.endCard")}</span> {t("customer.mediaDraft.endCardHint")}</span></label>}
           {videoGeneration && automaticMedia && automaticMedia.kind !== "image" && <p className="text-xs text-[var(--text-secondary)]" data-video-direction>{t("customer.mediaDraft.videoDirection")}</p>}
-          {!videoGeneration && <p className="text-xs text-amber-400" data-video-unavailable>{t("customer.mediaDraft.videoNeedsManaged")}</p>}
+          {!videoGeneration && <p className="text-xs text-amber-400" data-video-unavailable>{t(videoNeedsPaidPlan ? "customer.mediaDraft.videoNeedsPlan" : "customer.mediaDraft.videoNeedsManaged")}</p>}
           {selectedPlatforms.includes("facebook") && automaticMedia && automaticMedia.kind !== "image" && <p role="status" className="text-xs text-amber-400">{t("customer.mediaDraft.facebookUnsupported")}</p>}
         </fieldset>
         {mediaMessage && <p role="status" className="text-sm">{mediaMessage}</p>}

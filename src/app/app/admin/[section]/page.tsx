@@ -9,6 +9,8 @@ import { getAiCostReport } from "@/lib/ai-costs";
 import { PaymentGatewayAdmin } from "@/components/PaymentGatewayAdmin";
 import { PlatformAdminDirectory } from "@/components/PlatformAdminDirectory";
 import { PlatformWorkerSummary } from "@/components/PlatformWorkerSummary";
+import { PlatformIncidents } from "@/components/PlatformIncidents";
+import { listIncidents } from "@/lib/platform-incidents";
 import { PlatformAdministratorsClient } from "@/components/PlatformAdministratorsClient";
 import { BillingCatalogAdmin } from "@/components/BillingCatalogAdmin";
 import { AdminConsoleClient } from "@/components/AdminConsoleClient";
@@ -65,6 +67,8 @@ export default async function AdminSectionPage({ params, searchParams }: {
   return <div className="space-y-6">
     {header}
     {section === "admins" && <PlatformAdministratorsClient />}
+    {section === "operations" && <PlatformIncidents initial={(await listIncidents()).map(incident => ({ id: incident.id, key: incident.key, source: incident.source,
+      message: incident.message, count: incident.count, firstAt: incident.firstAt.toISOString(), lastAt: incident.lastAt.toISOString() }))} />}
     {section === "operations" && <PlatformWorkerSummary workers={await getWorkerSummary(actor)} />}
     {section === "audit" && <AdminConsoleClient flags={await getFlagRegistry(actor)} />}
     <PlatformAdminDirectory data={data} path={`/app/admin/${section}`} statuses={section === "subscriptions" ? ["ACTIVE", "CANCELLED", "SUSPENDED", "EXPIRED", "APPROVED", "APPROVAL_PENDING", "inactive"] :

@@ -6,6 +6,7 @@ import { assertBrandEntitlement, assertFeature, getPublishingUsage } from "./ent
 import { generateWeeklyPlan, generateMultiPlatformPosts } from "./ai-engine";
 import { WorkflowError } from "./post-policy";
 import { hasTime, type WorkerOptions } from "./worker-budget";
+import { languageName, recentPerformance, type PerformanceSummary } from "./planner-insights";
 
 type Connection = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export async function setRecurringPlanning(tx: Connection, workspaceId: number, userId: number, enabled: boolean, intervalDays = 7) {
@@ -64,14 +65,19 @@ export async function runRecurringPlanning({ deadline = Date.now() + 20000, limi
         const remaining = plan.maxPostsPerMonth - usage.used - pending.length;
         if (remaining <= 0) throw new WorkflowError("Publishing allowance is already used or allocated to existing agent drafts.", 403);
         if (!run) {
-          [run] = await db.insert(planningRuns, { key, workspaceId: schedule.workspaceId, brandId: brand.id, periodStart: schedule.nextRunAt, total: Math.min(configuration.maxPostsPerWeek, remaining) });
+          // Each week learns from the last ones, and everything is written in the brand's language.
+          [run] = await db.insert(planningRuns, { key, workspaceId: schedule.workspaceId, brandId: brand.id, periodStart: schedule.nextRunAt, total: Math.min(configuration.maxPostsPerWeek, remaining),
+            language: languageName(brand.intelligence?.language), performance: await recentPerformance(schedule.workspaceId).catch(() => null) });
         }
         if (run.brandId !== brand.id) throw new WorkflowError("Planning brand changed during a run. Re-enable recurring planning to start a new period.", 409);
+        // Runs started before these fields existed keep sending the request they started with.
+        const language = run.language ?? "English";
+        const performance = (run.performance ?? null) as PerformanceSummary | null;
         const { weeklyPlan } = await generateWeeklyPlan({
           workspaceId: schedule.workspaceId, userId: schedule.enabledBy, brandName: brand.name, brandBrief: brandBrief(brand),
           description: brand.description, audience: brand.targetAudience, contentPillars: brand.contentPillars,
           objectives: configuration.objectives, platforms: configuration.allowedPlatforms, maxPostsPerWeek: run.total,
-          requestKey: `planner:${run.key}:strategy`, deadline,
+          language, performance, requestKey: `planner:${run.key}:strategy`, deadline,
         });
         if (run.status === "planning") {
           await db.transaction(async tx => {
@@ -90,7 +96,7 @@ export async function runRecurringPlanning({ deadline = Date.now() + 20000, limi
           workspaceId: schedule.workspaceId, userId: schedule.enabledBy, brandName: brand.name,
           topic: slot.concept, prompt: `${configuration.currentStrategy}\nContent pillar: ${slot.pillar}`,
           objective: configuration.objectives.join(", "), audience: brand.targetAudience,
-          platforms: [slot.platform], tone: brand.tone || "Professional", language: "English",
+          platforms: [slot.platform], tone: brand.tone || "Professional", language,
           contentType: "Educational Post", length: "medium", keywords: [], cta: "",
           brandBrief: brandBrief(brand),
           requestKey: `planner:${run.key}:draft:${run.cursor}`, deadline,

@@ -739,6 +739,42 @@ test("recurring planning creates real unapproved drafts and reuses durable perio
   assert.ok(rows("planning_schedules")[0].nextRunAt > new Date());
 });
 
+test("recurring planning learns from real post results and writes in the brand's language", async () => {
+  const { rows } = fakeDatabase();
+  rows("brands")[0].intelligence = { language: "es" };
+  rows("agent_configurations").push({ id: 9, workspaceId: 1, brandId: 3, mode: "autopilot", isPaused: false, maxPostsPerWeek: 1, allowedPlatforms: ["linkedin"], objectives: ["Educate"], currentStrategy: "Be useful" });
+  rows("planning_schedules").push({ id: 11, workspaceId: 1, enabled: true, enabledBy: 7, intervalDays: 7, nextRunAt: new Date(Date.now() - 1000), updatedAt: new Date(0) });
+  const day = 86400000;
+  rows("posts").push({ id: 41, workspaceId: 1, title: "Behind the scenes video", topic: "Behind the scenes", mediaIds: [51], timezone: "UTC" },
+    { id: 42, workspaceId: 1, title: "Plain tip", topic: "A plain tip", mediaIds: [], timezone: "UTC" },
+    { id: 43, workspaceId: 1, title: "Old news", topic: "Old news", mediaIds: [], timezone: "UTC" });
+  rows("media_assets").push({ id: 51, workspaceId: 1, assetType: "video" });
+  rows("post_metrics").push(
+    { id: 61, workspaceId: 1, postId: 41, platform: "linkedin", status: "done", publishedAt: new Date(Date.now() - 3 * day), metrics: { likes: 90, comments: 10, impressions: 1000 } },
+    { id: 62, workspaceId: 1, postId: 42, platform: "linkedin", status: "done", publishedAt: new Date(Date.now() - 4 * day), metrics: { likes: 5, impressions: 1000 } },
+    { id: 63, workspaceId: 1, postId: 43, platform: "linkedin", status: "done", publishedAt: new Date(Date.now() - 90 * day), metrics: { likes: 500, impressions: 1000 } },
+    { id: 64, workspaceId: 1, postId: 42, platform: "x", status: "tracking", publishedAt: new Date(Date.now() - 2 * day), metrics: { likes: 3 } });
+  const sent = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    sent.push({ system: body.messages[0].content, user: JSON.parse(body.messages[1].content) });
+    return completion(body.messages[0].content.includes("weekly content plan") ? { weeklyPlan: [{ day: "Monday", platform: "linkedin", pillar: "Education", concept: "Detrás de escena", status: "planned" }] } : generated);
+  };
+  for (let i = 0; i < 3; i++) await runRecurringPlanning();
+  const plans = sent.filter(call => call.system.includes("weekly content plan"));
+  assert.ok(plans.length >= 1);
+  const plan = plans[0].user;
+  assert.equal(plan.language, "Spanish");
+  assert.equal(plan.performance.posts, 3, "Only measured posts from the last 60 days count");
+  assert.deepEqual(plan.performance.best[0], { platform: "linkedin", concept: "Behind the scenes", format: "video", weekday: new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(Date.now() - 3 * day)), engagement: 100, engagementRate: 10 });
+  assert.deepEqual(plan.performance.platforms.map(row => row.platform).sort(), ["linkedin", "x"]);
+  assert.match(plans[0].system, /Lean towards the platforms, formats/);
+  for (const later of plans.slice(1)) assert.deepEqual(later.user, plan, "Every pass replays the same request");
+  const draft = sent.find(call => !call.system.includes("weekly content plan"));
+  assert.equal(draft.user.language, "Spanish", "Drafts are written in the brand's language");
+  assert.equal(rows("planning_runs")[0].status, "completed");
+});
+
 test("only platform failures degrade a sweep; customer-fixable items do not", () => {
   assert.equal(platformFailures({ processed: 0, failed: 1, skipped: 0, actionNeeded: 1 }), 0, "A revoked customer token must not raise the platform alarm");
   assert.equal(platformFailures({ processed: 0, failed: 3, actionNeeded: 1 }), 2);

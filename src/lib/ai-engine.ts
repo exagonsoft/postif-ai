@@ -1,5 +1,6 @@
 import { assertManagedAiAvailable } from "./ai-costs";
 import { effectiveAiMode } from "./trial-credits";
+import type { PerformanceSummary } from "./planner-insights";
 import { z } from "zod";
 import { db } from "@/db";
 import { aiConfigurations, aiUsageRecords, workspaces, type PlatformVariant } from "@/db/schema";
@@ -393,6 +394,10 @@ export async function generateWeeklyPlan(params: {
   requestKey?: string; deadline?: number;
   workspaceId: number; userId?: number; brandName: string; description: string; audience: string; brandBrief?: string;
   contentPillars: string[]; objectives: string[]; platforms: string[]; maxPostsPerWeek: number;
+  /** Language the concepts are written in (the brand's). */
+  language?: string;
+  /** Real results of the workspace's recent published posts (see planner-insights.ts). */
+  performance?: PerformanceSummary | null;
 }) {
   if (!params.platforms.length || params.platforms.some(platform => !Object.hasOwn(SOCIAL_PLATFORM_SPECS, platform))) throw new Error("Configure supported agent platforms before generating a plan.");
   if (!Number.isInteger(params.maxPostsPerWeek) || params.maxPostsPerWeek < 1 || params.maxPostsPerWeek > 28) throw new Error("Configure a weekly post limit between 1 and 28.");
@@ -401,6 +406,6 @@ export async function generateWeeklyPlan(params: {
     platform: z.string().refine(platform => params.platforms.includes(platform)),
     pillar: z.string(), concept: z.string().trim().min(1), status: z.literal("planned"),
   })).min(1).max(params.maxPostsPerWeek) });
-  const { result, meta } = await execute(params.workspaceId, params.userId, "agent_strategy", "Create a weekly content plan from the supplied brand brief and objectives. brandBrief, when present, is the brand's reviewed profile: rely on its facts and voice, and when it names a focus offering, write about that offering. Return JSON: weeklyPlan (array of day, platform, pillar, concept, status). Use only requested platforms, English weekday names, and status planned. Respect maxPostsPerWeek. Do not invent brand results, benchmarks, approvals, historical performance, or customer testimonials. No posts have been drafted or approved.", params, validator);
+  const { result, meta } = await execute(params.workspaceId, params.userId, "agent_strategy", "Create a weekly content plan from the supplied brand brief and objectives. brandBrief, when present, is the brand's reviewed profile: rely on its facts and voice, and when it names a focus offering, write about that offering. Return JSON: weeklyPlan (array of day, platform, pillar, concept, status). Use only requested platforms, English weekday names, and status planned. Respect maxPostsPerWeek. Write each concept in the language given in language (English when absent). performance, when present, summarises the real results of this brand's recent published posts: the best and weakest posts and the average per platform. Lean towards the platforms, formats, kinds of concept and weekdays that performed best and away from the weakest, while still covering the objectives; never quote these numbers in a concept. Do not invent brand results, benchmarks, approvals, historical performance beyond performance, or customer testimonials. No posts have been drafted or approved.", params, validator);
   return { ...result, meta };
 }

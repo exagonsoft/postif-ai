@@ -79,6 +79,8 @@ export interface PlanningRun {
   id: number; key: string; workspaceId: number; brandId: number;
   periodStart: Date; status: string; cursor: number; total: number;
   createdAt: Date; updatedAt: Date; error: string | null;
+  /** Fixed when the run starts, so every pass sends the planner the same request (it is replayed by key). */
+  language?: string; performance?: unknown;
 }
 export const planningRuns = model<PlanningRun>("planning_runs", ["key"], () => ({
   status: "planning", cursor: 0, total: 0, createdAt: new Date(), updatedAt: new Date(), error: null,

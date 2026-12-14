@@ -1,7 +1,11 @@
 // Browser smoke test of the real production build: temporary MongoDB replica set, `next start`, and headless
 // Chrome/Edge driven over the DevTools protocol (no extra dependencies). Run `npm run build` first.
-// Covers what unit tests cannot: sign-up through the UI, every main page rendering without errors or 5xx
-// responses, content staying visible across a language switch, the saved light theme, and sign-out.
+// Covers what unit tests cannot: sign-up and sign-in through the UI, the onboarding wizard, every main page rendering
+// without errors or 5xx responses, content staying visible across a language switch, the saved light theme, a post's
+// life in the posts manager (create, duplicate, delete), the Free plan's video notice, the worker health endpoint, and
+// the operator console: every section, resolving an incident, verifying a customer's email (which grants the trial
+// credits) and returning credits to a workspace. AI and video providers are never called: those flows are covered by
+// the Mongo suites with mocked providers.
 // Set E2E_BROWSER to a Chrome/Chromium/Edge executable if it is not found automatically.
 import "./register-ts.mjs";
 import assert from "node:assert/strict";
@@ -16,6 +20,10 @@ const APP_PAGES = ["/app", "/app/posts", "/app/calendar", "/app/studio", "/app/c
   "/app/social", "/app/agent", "/app/repurpose", "/app/workspaces", "/app/settings", "/app/billing"];
 const PUBLIC_PAGES = ["/", "/features", "/pricing", "/about", "/contact", "/privacy", "/terms", "/login", "/register"];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const ADMIN_PAGES = ["/app/admin", "/app/admin/customers", "/app/admin/workspaces", "/app/admin/metrics", "/app/admin/payments",
+  "/app/admin/subscriptions", "/app/admin/catalog", "/app/admin/ai-costs", "/app/admin/operations", "/app/admin/audit",
+  "/app/admin/admins", "/app/admin/help"];
+const en = JSON.parse(readFileSync("src/i18n/messages/en.json", "utf8"));
 
 function findBrowser() {
   const candidates = [process.env.E2E_BROWSER,
@@ -103,6 +111,49 @@ const HIDDEN_CONTENT = `(async () => {
   }
   return hidden.map(element => element.innerText.trim().replace(/\\s+/g, " ").slice(0, 60));
 })()`;
+/** Sets a React-controlled input's value the way typing does. */
+const setValue = (selector, value) => `(() => {
+  const element = document.querySelector(${JSON.stringify(selector)});
+  if (!element) return false;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value").set.call(element, ${JSON.stringify(value)});
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+})()`;
+/**
+ * Clicks an enabled button whose text or tooltip is the label. With `within`, only inside the smallest element that
+ * shows that text and holds such a button: the row of that item, not the first match on the page.
+ */
+const clickButton = (label, within = "") => `(() => {
+  const label = ${JSON.stringify(label)}, within = ${JSON.stringify(within)};
+  const matching = root => [...root.querySelectorAll("button")].filter(button => !button.disabled && (button.textContent.trim() === label || button.title === label));
+  let scope = document.body;
+  if (within) {
+    const rows = [...document.body.querySelectorAll("*")].filter(element => element.innerText?.includes(within) && matching(element).length);
+    if (!rows.length) return false;
+    scope = rows.sort((a, b) => a.innerText.length - b.innerText.length)[0];
+  }
+  const [button] = matching(scope);
+  if (!button) return false;
+  button.click();
+  return true;
+})()`;
+async function click(page, label, context, within) {
+  await waitFor(() => page.evaluate(clickButton(label, within)), 15000, `${context}: no enabled "${label}" button`);
+}
+const bodyIncludes = text => `document.body.innerText.includes(${JSON.stringify(text)})`;
+async function signIn(page, origin, email, password) {
+  await page.go(origin + "/login");
+  assert.ok(await page.evaluate(setValue("form input[type=email]", email)), "Login email field not found");
+  assert.ok(await page.evaluate(setValue("form input[type=password]", password)), "Login password field not found");
+  await page.evaluate(`document.querySelector("form").requestSubmit()`);
+  await waitFor(() => page.evaluate("location.pathname.startsWith('/app')"), 20000, `Sign-in as ${email} did not reach the app`);
+}
+async function signOut(page, origin) {
+  assert.equal(await page.evaluate(`fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "logout" }) }).then(r => r.status)`), 200);
+  await page.go(origin + "/app");
+  assert.equal(await page.evaluate("location.pathname"), "/login", "Signed-out visitors must be sent to the login page");
+}
+
 const switchLanguage = locale => `(() => {
   const select = [...document.querySelectorAll("select")].find(s => [...s.options].some(o => o.value === ${JSON.stringify(locale)}));
   if (!select) return false;
@@ -138,9 +189,9 @@ try {
     // Local media in a throwaway folder, so uploads never reach the configured S3 bucket.
     MEDIA_STORAGE_PROVIDER: "local", MEDIA_STORAGE_DIR: mediaDirectory,
   });
-  const { initializeDatabase, closeDatabase } = await import("../src/db/index.ts");
+  const { initializeDatabase, getMongoDatabase } = await import("../src/db/index.ts");
   await initializeDatabase();
-  await closeDatabase();
+  const database = await getMongoDatabase();
 
   server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], { stdio: ["ignore", "ignore", "inherit"], env: process.env });
   await waitFor(async () => { try { return (await fetch(`${origin}/api/health`)).ok; } catch { return false; } }, 60000, "App did not become healthy.");
@@ -156,10 +207,10 @@ try {
 
   // Sign up through the real form, as a visitor would.
   await page.go(origin + "/register");
-  const email = `e2e-${Date.now()}@example.test`;
+  const email = `e2e-${Date.now()}@example.test`, password = "e2e-password-not-real-123";
   assert.ok(await page.evaluate(`(() => {
     const inputs = [...document.querySelectorAll("form input")];
-    const values = ["E2E Customer", ${JSON.stringify(email)}, "e2e-password-not-real-123"];
+    const values = ["E2E Customer", ${JSON.stringify(email)}, ${JSON.stringify(password)}];
     if (inputs.length !== 3) return false;
     inputs.forEach((input, index) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, values[index]);
@@ -175,9 +226,11 @@ try {
   await page.evaluate(`(() => { const input = document.querySelector("#onboarding-brand input");
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "E2E Brand");
     input.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-  for (let index = 0; index < 2; index++) {
-    await waitFor(() => page.evaluate(`!!document.querySelector("[data-onboarding=next]:not([disabled])")`), 10000, "Onboarding next step unavailable.");
-    await page.evaluate(`document.querySelector("[data-onboarding=next]").click()`);
+  // Discover, then the AI step when the plan offers a choice, then the profile review, until the activation step.
+  for (let index = 0; index < 4 && !await page.evaluate(`!!document.querySelector("[data-onboarding=finish]")`); index++) {
+    await waitFor(() => page.evaluate(`!!document.querySelector("[data-onboarding=next]:not([disabled]), [data-onboarding=finish]")`), 10000, "Onboarding next step unavailable.");
+    await page.evaluate(`document.querySelector("[data-onboarding=next]")?.click()`);
+    await sleep(600);
   }
   await waitFor(() => page.evaluate(`!!document.querySelector("[data-onboarding=finish]:not([disabled])")`), 10000, "Onboarding profile step did not render.");
   await page.evaluate(`document.querySelector("[data-onboarding=finish]").click()`);
@@ -193,19 +246,91 @@ try {
   await page.go(origin + "/app");
   await checkLanguageSwitch(page, "dashboard");
 
+  const customer = await database.collection("users").findOne({ email });
+  const workspace = await database.collection("workspaces").findOne({ ownerId: customer.id });
+  const brand = await database.collection("brands").findOne({ workspaceId: workspace.id });
+  assert.ok(brand, "Onboarding did not create the brand");
+  assert.equal(workspace.aiCreditsBalance, 0, "No trial credits before the email is verified");
+
+  // A post's life in the posts manager. It is saved through the same endpoint Studio uses after generating text.
+  const content = "Our launch post, written by the end-to-end test.";
+  const saved = await page.evaluate(`fetch("/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+    action: "create", brandId: ${brand.id}, title: "E2E launch post", topic: "E2E launch", baseContent: ${JSON.stringify(content)}, tone: "Professional",
+    status: "draft", scheduledAt: null, requiresApproval: false, notifyOnPublish: false, mediaIds: [], automaticMedia: null, mediaLanguage: "English",
+    timezone: "UTC", platforms: ["linkedin"], variants: { linkedin: { content: ${JSON.stringify(content)}, hashtags: [], cta: "", formatLabel: "Post", characterCount: ${content.length} } },
+  }) }).then(async response => ({ status: response.status, body: await response.json() }))`);
+  assert.equal(saved.status, 200, `Saving a draft failed: ${JSON.stringify(saved.body)}`);
+  await page.go(origin + "/app/posts");
+  await waitFor(() => page.evaluate(bodyIncludes("E2E launch post")), 10000, "The saved draft is not listed in the posts manager");
+  await click(page, en["customer.text.605"], "posts manager");
+  await waitFor(async () => (await database.collection("posts").countDocuments({ workspaceId: workspace.id })) === 2, 10000, "Duplicating the post did not create a copy");
+  await page.go(origin + "/app/posts");
+  await waitFor(() => page.evaluate(bodyIncludes("E2E launch post (Copy)")), 10000, "The copy is not listed");
+  await click(page, en["customer.text.607"], "posts manager", "E2E launch post (Copy)");
+  await waitFor(async () => (await database.collection("posts").countDocuments({ workspaceId: workspace.id })) === 1, 10000, "Deleting the copy did not remove it");
+  assert.equal((await database.collection("posts").findOne({ workspaceId: workspace.id })).title, "E2E launch post", "The original post must survive deleting its copy");
+
+  // Free plans generate text and images; video and GIF are offered with the reason they are unavailable.
+  await page.go(origin + "/app/studio");
+  await waitFor(() => page.evaluate(`document.querySelector("[data-video-unavailable]")?.innerText === ${JSON.stringify(en["customer.mediaDraft.videoNeedsPlan"])}`), 10000, "Studio does not explain that video needs a paid plan");
+  assert.equal(await page.evaluate(`[...document.querySelectorAll("input[name=studio-generation-media]")].filter(input => input.disabled).length`), 2, "Video and GIF must be disabled on Free");
+
   await page.evaluate(`localStorage.setItem("postifai-theme", "light")`);
   await page.go(origin + "/app");
   assert.equal(await page.evaluate("document.documentElement.dataset.theme"), "light", "Saved light theme was not applied");
   assert.equal(await page.evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(244, 246, 251)", "Light canvas color not applied");
 
-  assert.equal(await page.evaluate(`fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "logout" }) }).then(r => r.status)`), 200);
-  await page.go(origin + "/app");
-  assert.equal(await page.evaluate("location.pathname"), "/login", "Signed-out visitors must be sent to the login page");
+  await signOut(page, origin);
+  await signIn(page, origin, email, password);
+  assert.equal(await page.evaluate("location.pathname"), "/app", "A customer signs in to the dashboard");
+  await signOut(page, origin);
 
-  assert.deepEqual(page.problems, [], "Browser reported errors");
-  console.log(`E2E smoke test passed: ${PUBLIC_PAGES.length} public and ${APP_PAGES.length} app pages, UI sign-up, onboarding, language switches, light theme and sign-out.`);
+  // For the external uptime monitor: no sweep has run here, so it reports the worker as stopped, without details.
+  const health = await fetch(`${origin}/api/health/worker`);
+  assert.equal(health.status, 503);
+  assert.deepEqual(Object.keys(await health.json()).sort(), ["lastSweepSecondsAgo", "ok"]);
+
+  // The operator console. Operators are created from the terminal only, never through the app.
+  const { createPlatformOperator } = await import("../src/lib/operator-accounts.ts");
+  const { recordIncident } = await import("../src/lib/platform-incidents.ts");
+  const operator = { name: "E2E Operator", email: `operator-${Date.now()}@example.test`, password: "e2e-operator-password-not-real-456" };
+  await createPlatformOperator(operator);
+  await recordIncident({ source: "e2e", key: "check", message: "E2E incident for the operator console" });
+  await signIn(page, origin, operator.email, operator.password);
+  for (const route of ADMIN_PAGES) {
+    await page.go(origin + route);
+    assert.equal(await page.evaluate("location.pathname"), route, `${route} redirected instead of rendering`);
+    assert.ok((await page.evaluate("(document.querySelector('main')?.innerText || '').length")) > 50, `${route} rendered almost no content`);
+    assert.deepEqual(await page.evaluate(HIDDEN_CONTENT), [], `${route}: content stayed hidden`);
+  }
+
+  await page.go(origin + "/app/admin/operations");
+  await waitFor(() => page.evaluate(`document.querySelector("[data-incidents]")?.innerText.includes("E2E incident for the operator console")`), 10000, "The open incident is not listed in Operations");
+  await click(page, en["admin.incidents.resolve"], "incidents", "E2E incident for the operator console");
+  await waitFor(async () => (await database.collection("platform_incidents").findOne({ key: "e2e:check" }))?.status === "resolved", 10000, "Resolving the incident did not record it");
+
+  await page.go(`${origin}/app/admin/customers/${customer.id}`);
+  await click(page, en["admin.verifyEmail.action"], "customer detail");
+  await click(page, en["dialog.continue"], "verify email dialog");
+  await waitFor(async () => (await database.collection("users").findOne({ id: customer.id })).emailVerified === true, 10000, "Verifying the email did not record it");
+  await waitFor(async () => (await database.collection("workspaces").findOne({ id: workspace.id })).aiCreditsBalance === 100, 10000, "Verifying the email did not grant the trial credits");
+
+  await page.go(`${origin}/app/admin/workspaces/${workspace.id}`);
+  await waitFor(() => page.evaluate(`!!document.querySelector("[data-return-credits]")`), 10000, "Return credits form missing on the workspace");
+  assert.ok(await page.evaluate(setValue("[data-return-credits] input[type=number]", "30")));
+  assert.ok(await page.evaluate(setValue("[data-return-credits] input[type=text]", "E2E: failed generation returned")));
+  await click(page, en["admin.returnCredits.action"], "return credits");
+  await waitFor(async () => (await database.collection("workspaces").findOne({ id: workspace.id })).aiCreditsBalance === 130, 10000, "Returning credits did not update the balance");
+  await signOut(page, origin);
+
+  // No PayPal credentials exist here, so the admin catalog's read-only PayPal browser gets a 503 and shows its error.
+  assert.deepEqual(page.problems.filter(problem => problem !== "HTTP 503: /api/admin/catalog/paypal"), [], "Browser reported errors");
+  console.log(`E2E test passed: ${PUBLIC_PAGES.length} public, ${APP_PAGES.length} app and ${ADMIN_PAGES.length} admin pages; UI sign-up, onboarding, `
+    + "sign-in, a post's create/duplicate/delete, the Free video notice, language switches, light theme, the worker health check, "
+    + "and the operator's incident, email verification with trial credits and credit return.");
 } finally {
   await page?.close();
+  await (await import("../src/db/index.ts")).closeDatabase().catch(() => {});
   if (server) { const stopped = new Promise(resolve => server.once("exit", resolve)); server.kill(); await stopped; }
   await replica.stop();
   rmSync(mediaDirectory, { recursive: true, force: true });

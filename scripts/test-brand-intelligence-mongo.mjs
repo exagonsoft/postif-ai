@@ -281,8 +281,10 @@ try {
   assert.match(sent.brandBrief, /Focus offering: Kitchen Rivals \(Game\)/);
   assert.match(sent.brandBrief, /Tone: Innovative & Visionary/);
   assert.match(sent.brandBrief, /About: Our own words\./, "the customer's edits reach the generator");
+  // The rejected request is retried (429), so count from after it.
+  const afterFocus = calls.length;
   await call(generate, "/api/ai/generate", { mode: "generate", topic: "Hello", platforms: ["linkedin"], brandId: b.brand.id });
-  assert.equal(calls.length, focusCalls + 1, "another workspace's brand cannot be used for generation");
+  assert.equal(calls.length, afterFocus, "another workspace's brand cannot be used for generation");
   mode = "ok";
 
   // 15. The per-minute AI limit covers these stages like any other generation.

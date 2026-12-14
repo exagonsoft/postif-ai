@@ -2382,7 +2382,7 @@
   "admin.costs.videoVolume": "{count} videos",
   "admin.costs.rates": "Estimates use {text} per million text tokens, {image} per image and {video} per 5-second video. Check them against the provider invoices.",
   "admin.costs.topTitle": "Workspaces by AI cost",
-  "admin.costs.topHelp": "The 15 workspaces that cost the most in the period, against what their plan pays.",
+  "admin.costs.topHelp": "The 15 workspaces that cost the most in the period, against what they paid in it (subscription and credit packs).",
   "admin.costs.workspace": "Workspace",
   "admin.costs.plan": "Plan",
   "admin.costs.price": "Price / month",
@@ -2762,5 +2762,6 @@
   "admin.returnCredits.reason": "Reason",
   "admin.returnCredits.action": "Return credits",
   "admin.returnCredits.done": "Credits returned",
-  "admin.returnCredits.failed": "Could not return the credits"
+  "admin.returnCredits.failed": "Could not return the credits",
+  "admin.costs.paid": "Paid ({days} days)"
 }

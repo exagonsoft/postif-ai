@@ -113,13 +113,13 @@ export function AiCostsAdmin({ initial }: { initial: AiCostReport }) {
       {report.workspaces.length ? <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm">
         <thead className="text-xs text-[var(--text-muted)]"><tr>
           <th className="p-2 font-semibold">{t("admin.costs.workspace")}</th><th className="p-2 font-semibold">{t("admin.costs.plan")}</th>
-          <th className="p-2 text-right font-semibold">{t("admin.costs.price")}</th><th className="p-2 text-right font-semibold">{t("admin.costs.cost")}</th>
+          <th className="p-2 text-right font-semibold">{t("admin.costs.paid", { days: formatNumber(report.days) })}</th><th className="p-2 text-right font-semibold">{t("admin.costs.cost")}</th>
           <th className="p-2 text-right font-semibold">{t("admin.costs.shareShort")}</th><th className="p-2 text-right font-semibold">{t("admin.costs.creditsShort")}</th>
         </tr></thead>
         <tbody>{report.workspaces.map(row => <tr key={row.id} className="border-t border-[var(--border-subtle)]">
           <td className="p-2"><a href={`/app/admin/workspaces/${row.id}`} className="font-semibold hover:text-cyan-400">{row.name}</a></td>
           <td className="p-2 text-[var(--text-secondary)]">{row.plan ?? t("admin.costs.noPlan")}</td>
-          <td className="p-2 text-right tabular-nums">{row.monthlyPrice ? usd(row.monthlyPrice) : "—"}</td>
+          <td className="p-2 text-right tabular-nums">{row.revenue ? usd(row.revenue) : "—"}</td>
           <td className="p-2 text-right font-semibold tabular-nums">{usd(row.cost)}</td>
           <td className={`p-2 text-right tabular-nums ${row.share !== null && row.share > 30 ? "text-rose-400" : ""}`}>{row.share === null ? "—" : `${formatNumber(row.share)} %`}</td>
           <td className="p-2 text-right tabular-nums">{formatNumber(row.credits)}</td>

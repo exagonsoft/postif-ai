@@ -2382,7 +2382,7 @@
   "admin.costs.videoVolume": "{count} vídeos",
   "admin.costs.rates": "As estimativas usam {text} por milhão de tokens de texto, {image} por imagem e {video} por vídeo de 5 segundos. Compare com as faturas dos provedores.",
   "admin.costs.topTitle": "Espaços por custo de IA",
-  "admin.costs.topHelp": "Os 15 espaços que mais custaram no período, comparados ao que o plano paga.",
+  "admin.costs.topHelp": "Os 15 espaços que mais custaram no período, comparados ao que pagaram nele (assinatura e pacotes de créditos).",
   "admin.costs.workspace": "Espaço",
   "admin.costs.plan": "Plano",
   "admin.costs.price": "Preço / mês",
@@ -2762,5 +2762,6 @@
   "admin.returnCredits.reason": "Motivo",
   "admin.returnCredits.action": "Devolver créditos",
   "admin.returnCredits.done": "Créditos devolvidos",
-  "admin.returnCredits.failed": "Não foi possível devolver os créditos"
+  "admin.returnCredits.failed": "Não foi possível devolver os créditos",
+  "admin.costs.paid": "Pago ({days} dias)"
 }

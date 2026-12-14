@@ -2382,7 +2382,7 @@
   "admin.costs.videoVolume": "{count} Videos",
   "admin.costs.rates": "Schätzungen verwenden {text} pro Million Text-Tokens, {image} pro Bild und {video} pro 5-Sekunden-Video. Gleiche sie mit den Anbieterrechnungen ab.",
   "admin.costs.topTitle": "Arbeitsbereiche nach KI-Kosten",
-  "admin.costs.topHelp": "Die 15 Arbeitsbereiche mit den höchsten Kosten im Zeitraum, verglichen mit ihrem Tarifpreis.",
+  "admin.costs.topHelp": "Die 15 Workspaces mit den höchsten Kosten im Zeitraum, verglichen mit dem, was sie darin bezahlt haben (Abo und Credit-Pakete).",
   "admin.costs.workspace": "Arbeitsbereich",
   "admin.costs.plan": "Tarif",
   "admin.costs.price": "Preis / Monat",
@@ -2762,5 +2762,6 @@
   "admin.returnCredits.reason": "Grund",
   "admin.returnCredits.action": "Credits zurückgeben",
   "admin.returnCredits.done": "Credits zurückgegeben",
-  "admin.returnCredits.failed": "Credits konnten nicht zurückgegeben werden"
+  "admin.returnCredits.failed": "Credits konnten nicht zurückgegeben werden",
+  "admin.costs.paid": "Bezahlt ({days} Tage)"
 }

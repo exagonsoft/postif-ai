@@ -222,7 +222,7 @@ export async function getAiCostReport(actor: Actor, days = 30) {
   const since = new Date(Date.now() - days * DAY);
   const [{ totals, perWorkspace }, guard, packs, subscriptions, runway] = await Promise.all([
     managedCosts(since), getSpendGuard(),
-    db.aggregate<{ _id: null; cents: number }>(creditPackOrders, [{ $match: { status: "paid", paidAt: { $gte: since } } }, { $group: { _id: null, cents: { $sum: "$amount" } } }]),
+    db.aggregate<{ _id: number; cents: number }>(creditPackOrders, [{ $match: { status: "paid", paidAt: { $gte: since } } }, { $group: { _id: "$workspaceId", cents: { $sum: "$amount" } } }]),
     db.find(billingSubscriptions, { environment: { $in: currentLedgers() }, paidThrough: { $gt: new Date() } }, { projection: { workspaceId: 1, planSnapshot: 1, interval: 1 } }),
     runwaySpend(new Date(Date.now() - DAY)),
   ]);
@@ -233,7 +233,10 @@ export async function getAiCostReport(actor: Actor, days = 30) {
   const names = new Map((top.length ? await db.find(workspaces, { id: { $in: top.map(row => row.id) } }, { projection: { id: 1, name: 1 } }) : []).map(row => [row.id, row.name]));
   const mrr = [...monthlyPrice.values()].reduce((sum, price) => sum + price, 0);
   const cost = totals.text + totals.image + totals.video;
-  const packRevenue = (packs[0]?.cents ?? 0) / 100;
+  const packsByWorkspace = new Map(packs.map(row => [row._id, row.cents / 100]));
+  const packRevenue = [...packsByWorkspace.values()].reduce((sum, value) => sum + value, 0);
+  // What each customer paid in the window: its subscription prorated, plus the credit packs it bought.
+  const paid = (id: number) => (monthlyPrice.get(id) ?? 0) * (days / 30) + (packsByWorkspace.get(id) ?? 0);
   // Revenue for the window: subscriptions prorated to its length, plus packs sold in it.
   const revenue = mrr * (days / 30) + packRevenue;
   return {
@@ -245,7 +248,7 @@ export async function getAiCostReport(actor: Actor, days = 30) {
     rates: { textUsdPerMillion: textUsdPerMillion("gpt-4o-mini"), imageUsd: imageUsd(), videoUsd: VIDEO_USD, maxUsdPerCredit: MAX_USD_PER_CREDIT },
     workspaces: top.map(row => ({ id: row.id, name: names.get(row.id) ?? `#${row.id}`, plan: planName.get(row.id) ?? null, monthlyPrice: monthlyPrice.get(row.id) ?? 0,
       cost: round(row.cost), text: round(row.text), image: round(row.image), video: round(row.video), credits: row.credits,
-      share: monthlyPrice.get(row.id) ? Math.round((row.cost / ((monthlyPrice.get(row.id) ?? 0) * (days / 30))) * 1000) / 10 : null })),
+      revenue: round(paid(row.id)), share: paid(row.id) > 0 ? Math.round((row.cost / paid(row.id)) * 1000) / 10 : null })),
     guard: { state: guard.state, floorUsd: guard.floorUsd, reason: guard.reason, pausedAt: guard.pausedAt?.toISOString() ?? null,
       resumedBy: guard.resumedBy, resumedAt: guard.resumedAt?.toISOString() ?? null, lastCheckAt: guard.lastCheckAt?.toISOString() ?? null,
       lastCheck: guard.lastCheck, runwayBalance: runway.balance, openAiConnected: !!process.env.OPENAI_ADMIN_KEY, runwayConnected: !!process.env.RUNWAY_API_KEY },

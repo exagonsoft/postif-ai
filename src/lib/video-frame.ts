@@ -49,7 +49,9 @@ export async function composeOpeningFrame(image: Buffer, options: { portrait: bo
     await writeFile(path.join(directory, "in.img"), image);
     const filter = [
       `[0:v]format=rgb24,split[a][b]`,
-      `[a]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=28:2,eq=brightness=-0.18:saturation=1.1[bg]`,
+      // The bands around the picture are a soft gradient of its own colours, not a blurred copy: blurred text and UI
+      // in the bands is what the video model animates into invented lettering.
+      `[a]scale=4:4:flags=area,scale=${width}:${height}:flags=bicubic,gblur=sigma=60,eq=brightness=-0.12:saturation=1.15[bg]`,
       `[b]scale=${inner}:${innerHeight}:force_original_aspect_ratio=decrease[fg]`,
       `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuvj420p[out]`,
     ].join(";");

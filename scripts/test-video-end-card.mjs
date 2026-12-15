@@ -78,6 +78,15 @@ test("a landscape screenshot opens a vertical clip whole, over a blurred copy of
   const frame = await composeOpeningFrame(screenshot, { portrait: true });
   assert.deepEqual([...frame.subarray(0, 2)], [0xff, 0xd8], "a JPEG for Runway");
   assert.deepEqual(Object.values(await imagePreview(frame)).slice(1), [720, 1280]);
+  // A website hero with large text: the band above it is a smooth gradient of its colours, not a blurred copy whose
+  // shapes the video model would animate into invented lettering. The blurred copy showed 11 such shapes here.
+  const lines = ["Your Social Media.", "Planned. Created.", "Scheduled."].map((text, index) => `drawtext=fontfile=assets/fonts/Poppins-Bold.ttf:text='${text}':x=80:y=${180 + index * 150}:fontsize=120:fontcolor=white`).join(",");
+  const hero = await make(["-f", "lavfi", "-i", "color=c=0x1b1446:s=1600x900", "-vf", lines, "-frames:v", "1", "-f", "image2", "-c:v", "png"]);
+  const heroFrame = await composeOpeningFrame(hero, { portrait: true });
+  const band = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", "crop=720:300:0:0,scale=72:30:flags=area,format=gray", "-f", "rawvideo", "pipe:1"], { input: heroFrame, encoding: "buffer", maxBuffer: 8 * 1024 * 1024 }).stdout;
+  let shapes = 0;
+  for (let y = 0; y < 30; y++) for (let x = 1; x < 71; x++) if (band[y * 72 + x] - band[y * 72 + x - 1] >= 2 && band[y * 72 + x] - band[y * 72 + x + 1] >= 2) shapes++;
+  assert.equal(shapes, 0, "No shapes in the band above the picture");
   await assert.rejects(imagePreview(Buffer.from("not an image")));
 });
 

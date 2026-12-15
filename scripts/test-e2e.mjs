@@ -275,6 +275,14 @@ try {
   await waitFor(() => page.evaluate(`document.querySelector("[data-video-unavailable]")?.innerText === ${JSON.stringify(en["customer.mediaDraft.videoNeedsPlan"])}`), 10000, "Studio does not explain that video needs a paid plan");
   assert.equal(await page.evaluate(`[...document.querySelectorAll("input[name=studio-generation-media]")].filter(input => input.disabled).length`), 2, "Video and GIF must be disabled on Free");
 
+  // The brand can be renamed after onboarding, from its profile page.
+  await page.go(origin + "/app/brand");
+  await waitFor(() => page.evaluate(`!!document.querySelector("[data-brand-name]")`), 10000, "Brand name field missing on the brand page");
+  assert.ok(await page.evaluate(setValue("[data-brand-name]", "E2E Renamed Brand")));
+  await waitFor(() => page.evaluate(`!document.querySelector("[data-save]").disabled`), 5000, "Saving is not offered after renaming");
+  await page.evaluate(`document.querySelector("[data-save]").click()`);
+  await waitFor(async () => (await database.collection("brands").findOne({ id: brand.id })).name === "E2E Renamed Brand", 10000, "Renaming the brand was not saved");
+
   // Plans without AI planning say so on the agent page instead of offering a button the server refuses.
   await page.go(origin + "/app/agent");
   await waitFor(() => page.evaluate(`document.querySelector("[data-planning-unavailable]")?.innerText.includes(${JSON.stringify(en["customer.agent.planningNeedsPlan"])})`), 10000, "The agent page does not explain that planning needs another plan");

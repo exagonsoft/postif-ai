@@ -11,7 +11,9 @@ import { evidenceOf, groundBrandIntelligence, legacyBrandFields, parseBrandIntel
 
 // Review and edit a brand's intelligence after onboarding. Owners and admins of the workspace only; a brand
 // is always looked up inside the caller's workspace, so one tenant can never read or write another's.
-const saveInput = z.object({ action: z.literal("save"), brandId: z.number().int().positive(), intelligence: z.unknown() });
+// The name is the one place a brand can be renamed after onboarding.
+const saveInput = z.object({ action: z.literal("save"), brandId: z.number().int().positive(), intelligence: z.unknown(),
+  name: z.string().trim().min(1, "The brand name is required.").max(120, "Use at most 120 characters for the brand name.").optional() });
 
 export async function POST(req: Request) {
   try {
@@ -30,11 +32,12 @@ export async function POST(req: Request) {
       const input = saveInput.parse(body);
       const parsed = parseBrandIntelligence(input.intelligence);
       const profile = groundBrandIntelligence(parsed, evidenceOf(parsed), "submitted");
+      const renamed = input.name !== undefined && input.name !== brand.name;
       const [saved] = await db.update(brands, { id: brand.id, workspaceId: ctx.workspace.id },
-        { ...legacyBrandFields(profile), intelligence: profile, intelligenceUpdatedAt: new Date() });
+        { ...legacyBrandFields(profile), intelligence: profile, intelligenceUpdatedAt: new Date(), ...(renamed ? { name: input.name } : {}) });
       await db.insert(auditLogs, { workspaceId: ctx.workspace.id, actorEmail: ctx.user.email, action: "brand.intelligence_updated",
-        resourceType: "brand", resourceId: String(brand.id), metadata: { offerings: profile.offerings.length, edited: profile.edited } });
-      return NextResponse.json({ ok: true, intelligence: saved?.intelligence ?? profile });
+        resourceType: "brand", resourceId: String(brand.id), metadata: { offerings: profile.offerings.length, edited: profile.edited, ...(renamed ? { renamedFrom: brand.name, renamedTo: input.name } : {}) } });
+      return NextResponse.json({ ok: true, intelligence: saved?.intelligence ?? profile, name: saved?.name ?? brand.name });
     }
     if (!(DISCOVERY_ACTIONS as readonly string[]).includes(body.action ?? "")) return NextResponse.json({ error: "Invalid action" }, { status: 400 });
     const requestKey = z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/).optional().parse(req.headers.get("Idempotency-Key") ?? undefined);

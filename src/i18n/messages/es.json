@@ -2765,5 +2765,7 @@
   "admin.returnCredits.failed": "No se pudieron devolver los créditos",
   "admin.costs.paid": "Pagado ({days} días)",
   "customer.agent.planningNeedsPlan": "La planificación semanal con IA y el agente de marketing están incluidos en los planes Pro y Agency. Con tu plan puedes seguir creando posts en AI Content Studio.",
-  "customer.agent.seePlans": "Ver planes"
+  "customer.agent.seePlans": "Ver planes",
+  "brandIntel.page.name": "Nombre de la marca",
+  "brandIntel.page.nameHelp": "Se usa en tus publicaciones, vistas previas, videos y en toda la app."
 }

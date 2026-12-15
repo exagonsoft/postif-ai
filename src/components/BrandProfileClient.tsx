@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Loader2, Save, Sparkles } from "lucide-react";
 import { useAppLanguage } from "@/i18n/provider";
 import { useToast } from "@/components/ToastProvider";
@@ -15,7 +16,11 @@ export function BrandProfileClient({ brandId, brandName, websiteUrl, initial, ca
 }) {
   const { t } = useAppLanguage();
   const { toast } = useToast();
+  const router = useRouter();
   const [request] = useState(createIdempotentFetcher);
+  const [savedName, setSavedName] = useState(brandName);
+  const [name, setName] = useState(brandName);
+  const renamed = name.trim() !== savedName;
   const [profile, setProfile] = useState(initial);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -27,7 +32,7 @@ export function BrandProfileClient({ brandId, brandName, websiteUrl, initial, ca
 
   async function call(action: string, payload: Record<string, unknown>) {
     const response = await request("/api/brand-intelligence", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, brandId, brandName, ...payload, ...(attempt ? { attempt } : {}) }) });
+      body: JSON.stringify({ action, brandId, brandName: name.trim() || savedName, ...payload, ...(attempt ? { attempt } : {}) }) });
     return { ok: response.ok, data: await response.json().catch(() => ({})) };
   }
   const change = (next: BrandIntelligence) => { setProfile(next); setDirty(true); };
@@ -35,9 +40,10 @@ export function BrandProfileClient({ brandId, brandName, websiteUrl, initial, ca
   async function save() {
     setSaving(true);
     try {
-      const { ok, data } = await call("save", { intelligence: profile });
+      const { ok, data } = await call("save", { intelligence: profile, ...(renamed ? { name: name.trim() } : {}) });
       if (!ok) { toast(t("brandIntel.page.saveFailed"), data.error || "", "error"); return; }
       setProfile(data.intelligence); setDirty(false);
+      if (renamed) { setSavedName(data.name); setName(data.name); router.refresh(); }
       toast(t("brandIntel.page.saved"), t("brandIntel.page.savedHelp"));
     } finally { setSaving(false); }
   }
@@ -80,18 +86,23 @@ export function BrandProfileClient({ brandId, brandName, websiteUrl, initial, ca
 
   return <div className="space-y-4">
     <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
-      <p className="text-xs text-[var(--text-secondary)]">{busy ? t(`onboarding.stage.${busy === "website" ? "websiteShort" : busy}`) : dirty ? t("brandIntel.page.unsaved") : t("brandIntel.page.usedBy")}</p>
+      <p className="text-xs text-[var(--text-secondary)]">{busy ? t(`onboarding.stage.${busy === "website" ? "websiteShort" : busy}`) : dirty || renamed ? t("brandIntel.page.unsaved") : t("brandIntel.page.usedBy")}</p>
       <div className="flex flex-wrap gap-2">
         {aiReady && canEdit && <button type="button" onClick={() => void reanalyse()} disabled={!!busy || !!regenerating} data-reanalyse
           className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-bold hover:bg-violet-500/10 disabled:opacity-50">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{t("brandIntel.page.reanalyse")}
         </button>}
-        {canEdit && <button type="button" onClick={() => void save()} disabled={!dirty || saving || !!busy} data-save
+        {canEdit && <button type="button" onClick={() => void save()} disabled={(!dirty && !renamed) || !name.trim() || saving || !!busy} data-save
           className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{t("brandIntel.page.save")}
         </button>}
       </div>
     </div>
+    <label className="surface-card block rounded-2xl p-4 text-xs font-bold">{t("brandIntel.page.name")}
+      <input type="text" data-brand-name value={name} maxLength={120} required disabled={!canEdit || !!busy} onChange={event => setName(event.target.value)}
+        className="elevated-card mt-2 block w-full max-w-md rounded-xl px-3 py-2 text-sm font-semibold" />
+      <span className="mt-1.5 block font-normal text-[var(--text-muted)]">{t("brandIntel.page.nameHelp")}</span>
+    </label>
     {!canEdit && <p className="rounded-2xl border border-[var(--border-subtle)] p-4 text-xs text-[var(--text-secondary)]">{t("brandIntel.page.readOnly")}</p>}
     <fieldset disabled={!canEdit || !!busy} className="min-w-0">
       <BrandIntelligenceEditor value={profile} onChange={change} regenerating={regenerating} sectionErrors={sectionErrors}

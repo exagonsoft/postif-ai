@@ -2765,5 +2765,7 @@
   "admin.returnCredits.failed": "Credits konnten nicht zurückgegeben werden",
   "admin.costs.paid": "Bezahlt ({days} Tage)",
   "customer.agent.planningNeedsPlan": "Die wöchentliche KI-Planung und der Marketing-Agent sind in den Tarifen Pro und Agency enthalten. Mit deinem Tarif kannst du weiterhin Beiträge im AI Content Studio erstellen.",
-  "customer.agent.seePlans": "Tarife ansehen"
+  "customer.agent.seePlans": "Tarife ansehen",
+  "brandIntel.page.name": "Markenname",
+  "brandIntel.page.nameHelp": "Wird in deinen Beiträgen, Vorschauen, Videos und in der ganzen App verwendet."
 }

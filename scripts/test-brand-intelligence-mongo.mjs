@@ -255,6 +255,20 @@ try {
   assert.equal((await call(brandRoute, "/api/brand-intelligence", { action: "save", brandId: own, intelligence: changed })).status, 200);
   await as(a, "editor");
   assert.equal((await call(brandRoute, "/api/brand-intelligence", { action: "save", brandId: own, intelligence: changed })).status, 403);
+  // Renaming: the brand page is where a brand gets a new name after onboarding; it is audited, and blank is refused.
+  await as(a);
+  const renamed = await call(brandRoute, "/api/brand-intelligence", { action: "save", brandId: own, intelligence: changed, name: "  Northwind Games  " });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+  assert.equal(renamed.body.name, "Northwind Games");
+  assert.equal((await db.find(brands, { id: own }))[0].name, "Northwind Games");
+  const renameAudit = (await db.find(auditLogs, { workspaceId: a.workspace.id, action: "brand.intelligence_updated" })).at(-1);
+  assert.equal(renameAudit.metadata.renamedTo, "Northwind Games");
+  assert.ok(renameAudit.metadata.renamedFrom);
+  assert.equal((await call(brandRoute, "/api/brand-intelligence", { action: "save", brandId: own, intelligence: changed, name: "   " })).status, 400);
+  assert.equal((await call(brandRoute, "/api/brand-intelligence", { action: "save", brandId: own, intelligence: changed, name: "x".repeat(121) })).status, 400);
+  assert.equal((await db.find(brands, { id: own }))[0].name, "Northwind Games", "A refused rename keeps the name");
+  await as(a, "editor");
+  assert.equal((await call(brandRoute, "/api/brand-intelligence", { action: "save", brandId: own, intelligence: changed, name: "Editor name" })).status, 403);
   await as(b);
   const foreign = await call(brandRoute, "/api/brand-intelligence", { action: "save", brandId: own, intelligence: { identity: { summary: "hijacked" } } });
   assert.equal(foreign.status, 404, "another workspace's brand is invisible");

@@ -1,3 +1,4 @@
+import type { BillingIntent } from "../db/billing-schema";
 // UTC anniversary months clamp the day, retaining the original billing anchor.
 export function allowanceWindow(start: Date, end: Date, now: Date) {
   if (now < start || now >= end) return null;
@@ -65,4 +66,11 @@ export function unusedPeriodCents(amountCents: number, start: Date, end: Date, a
 /** Price per month of a plan on a billing interval, used to tell an upgrade from a downgrade. */
 export function monthlyEquivalent(plan: { monthlyPrice: number; annualMonthlyPrice: number }, interval: "month" | "year") {
   return interval === "year" ? plan.annualMonthlyPrice : plan.monthlyPrice;
+}
+/** Where a pending purchase or plan change stands with PayPal, so the page can say what it is waiting for. */
+export function billingPendingStage(intent: Pick<BillingIntent, "state" | "paypalSubscriptionId" | "pendingRevision" | "expectedStart"> | undefined, currentSubscriptionId: string | null) {
+  if (!intent || intent.state === "abandoned") return null;
+  if (intent.paypalSubscriptionId && intent.paypalSubscriptionId === currentSubscriptionId) return intent.pendingRevision ? "revision" as const : null;
+  if (["creating", "approval_pending"].includes(intent.state)) return "approval" as const;
+  return intent.expectedStart ? "scheduled" as const : "confirming" as const;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "./ToastProvider";
 import type { PlanDefinition } from "@/lib/plans";
@@ -52,6 +52,7 @@ export function BillingClient({
   paymentProvider = "paypal",
   manualLedger = false,
   manualRequest = null,
+  paypalReturn = null,
 }: {
   plans: PlanDefinition[];
   currentPlanSlug: string;
@@ -64,7 +65,9 @@ export function BillingClient({
   keyValidated: boolean;
   preferredModel: string;
   usageRecords: UsageRow[];
-  subscription: { status: string; paidThrough: string | null; cancelAtPeriodEnd: boolean; hasCustomer: boolean; canChange: boolean; pendingPlanSlug: string | null; pendingInterval: string | null; pendingEffectiveAt: string | null; pendingReplacement?: boolean; pendingPlanChange?: boolean };
+  subscription: { status: string; paidThrough: string | null; cancelAtPeriodEnd: boolean; hasCustomer: boolean; canChange: boolean; pendingPlanSlug: string | null; pendingInterval: string | null; pendingEffectiveAt: string | null; pendingReplacement?: boolean; pendingPlanChange?: boolean;
+    /** approval: waits for the buyer in PayPal; confirming: approved, payment not verified yet; scheduled: starts later; revision: applies at renewal. */
+    pendingStage?: "approval" | "confirming" | "scheduled" | "revision" | null; approvalUrl?: string | null; refundPendingCents?: number | null };
   billingReady: boolean;
   billingMissing: string[];
   isOwner: boolean;
@@ -77,6 +80,8 @@ export function BillingClient({
   /** The workspace's current access was paid manually. */
   manualLedger?: boolean;
   manualRequest?: ManualRequest | null;
+  /** Set when PayPal sent the buyer back here after an approval. */
+  paypalReturn?: "returned" | "cancelled" | null;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -237,6 +242,32 @@ export function BillingClient({
     } catch { toast(t("billing.unavailable"), t("billing.paypalUnreachable"), "error"); }
     finally { setRedirecting(false); }
   };
+  const stage = subscription.pendingStage ?? null;
+  // Plan buttons wait until PayPal settles the change already in progress.
+  const changeInProgress = stage === "approval" || stage === "confirming" || stage === "scheduled";
+  const [confirming, setConfirming] = useState(paypalReturn === "returned");
+  const polls = useRef(0);
+  const [pollTick, setPollTick] = useState(0);
+  const reconcileQuietly = useCallback(async () => {
+    try {
+      const response = await fetch("/api/billing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "refresh_subscription" }) });
+      if (response.ok) router.refresh();
+    } catch { /* the next check retries */ }
+  }, [router]);
+  useEffect(() => {
+    if (!paypalReturn) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    if (paypalReturn === "cancelled") { toast(t("billing.paypalCancelledTitle"), t("billing.paypalCancelled")); return; }
+    void reconcileQuietly().finally(() => setConfirming(false));
+    // Runs once for the PayPal return this page was opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paypalReturn]);
+  useEffect(() => {
+    if (stage !== "confirming" || polls.current >= 12) return;
+    // Checks PayPal every 5 s for a minute; the plan switches as soon as the payment is verified.
+    const timer = window.setTimeout(() => { polls.current += 1; void reconcileQuietly().finally(() => setPollTick(tick => tick + 1)); }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [stage, reconcileQuietly, pollTick]);
   const refreshSubscription = async () => {
     setRedirecting(true);
     try {
@@ -279,21 +310,32 @@ export function BillingClient({
         <p>{t(manualLedger ? "billing.manualStatus" : "billing.paypalStatus")} <strong>{subscription.status}</strong></p>
         <p>{subscription.paidThrough ? t("billing.paidThrough", { date: formatDate(subscription.paidThrough) }) : t("billing.noPaidPeriod")} {subscription.cancelAtPeriodEnd ? t("billing.cancellationScheduled") : ""}</p>
         {subscription.pendingPlanSlug && <div className="mt-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 p-4">
+          {stage && stage !== "revision" && <p data-pending-stage={stage} className="mb-1 flex items-center gap-2 font-bold text-amber-300">
+            {stage !== "scheduled" && <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-amber-300" aria-hidden />}
+            {t(stage === "approval" ? "billing.stageApproval" : stage === "confirming" ? "billing.stageConfirming" : "billing.stageScheduled",
+              { plan: subscription.pendingPlanSlug.replaceAll("_", " "), date: subscription.pendingEffectiveAt ? formatDate(subscription.pendingEffectiveAt) : "" })}</p>}
           <p className="text-cyan-300">{subscription.canChange ? t("billing.pendingChange") : t("billing.pendingCheckout")}: {subscription.pendingPlanSlug.replaceAll("_", " ")} {subscription.pendingInterval === "year" ? t("common.annual") : subscription.pendingInterval === "month" ? t("common.monthly") : ""}{subscription.pendingEffectiveAt ? t("billing.from", { date: formatDate(subscription.pendingEffectiveAt) }) : ""}.</p>
-          {canWithdrawCheckout ? <>
+          {stage === "approval" && subscription.approvalUrl && <a href={subscription.approvalUrl} data-continue-paypal
+            className="mr-2 mt-3 inline-block rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white">{t("billing.continuePayPal")}</a>}
+          {stage === "confirming" ? <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.stageConfirmingHelp")}</p> :
+            stage === "scheduled" ? <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.stageScheduledHelp")}</p> :
+          canWithdrawCheckout ? <>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.pendingExplanation")}</p>
             <button type="button" disabled={!isOwner || redirecting} onClick={() => handlePlanSwitch({ slug: "free" })} className="mt-3 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.withdraw")}</button>
           </> : subscription.pendingPlanChange ? <>
-            <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.pendingPlanChange")}</p>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">{t(stage === "approval" ? "billing.stageApprovalHelp" : "billing.pendingPlanChange")}</p>
             <button type="button" data-withdraw-change disabled={!isOwner || redirecting} onClick={withdrawPlanChange} className="mt-3 rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.withdrawChange")}</button>
           </> : <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.verifiedTerms")}</p>}
         </div>}
+        {confirming && <p role="status" data-paypal-confirming className="mt-3 flex items-center gap-2 font-bold text-amber-300">
+          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-amber-300" aria-hidden />{t("billing.confirmingReturn")}</p>}
+        {subscription.refundPendingCents ? <p data-refund-pending className="mt-3 text-xs text-cyan-300">{t("billing.refundInProgress", { amount: money(subscription.refundPendingCents) })}</p> : null}
         <p className="mt-2 text-xs text-[var(--text-secondary)]">{t("billing.paymentPolicy")}</p>
         <p className="mt-2 text-xs text-[var(--text-secondary)]">{t("billing.refundPolicy")}</p>
         {hasApprovedSubscription && <p className="mt-2 text-xs text-[var(--text-secondary)]">{t("billing.revisionPolicy")}</p>}
         {!billingReady && <p className="mt-2 text-amber-400">{t("billing.billingUnavailable")} {billingMissing.length ? t("billing.configurationRequired", { fields: billingMissing.join(", ") }) : t("billing.disabled")}</p>}
         {subscription.status === "ACTIVE" && hasApprovedSubscription && <button type="button" disabled={!isOwner || redirecting} onClick={openPortal} className="mt-3 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.managePayments")}</button>}
-        {subscription.pendingPlanSlug && <button type="button" disabled={!isOwner || redirecting} onClick={refreshSubscription} className="ml-2 mt-3 rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.refresh")}</button>}
+        {subscription.pendingPlanSlug && stage !== "scheduled" && <button type="button" disabled={!isOwner || redirecting || confirming} onClick={refreshSubscription} className="ml-2 mt-3 rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.refresh")}</button>}
         {!isOwner && <p className="mt-2 text-xs">{t("billing.onlyOwner")}</p>}
       </div>
       {manualPayment && <section aria-label={t("billing.manualTitle")} className="surface-card rounded-3xl border border-cyan-400/30 p-6 text-sm">
@@ -444,6 +486,8 @@ export function BillingClient({
           </div>
         </div>
 
+        {changeInProgress && <p role="status" data-plan-change-locked className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-xs text-amber-300">
+          {t(stage === "scheduled" ? "billing.lockedScheduled" : "billing.lockedPending")}</p>}
         <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {plans.map((plan) => {
             const isCurrent = plan.slug === currentPlanSlug && (plan.slug === "free" || cycle === billingCycle) && (!currentPlanVersionId || currentPlanVersionId === plan.catalogVersionId);
@@ -474,7 +518,7 @@ export function BillingClient({
                 </ul>
                 <button
                   type="button"
-                  disabled={(isCurrent && !canWithdrawFromCard && !canReplacePaid && !(manualCheckout && plan.slug !== "free")) || !isOwner || redirecting || (plan.slug !== "free" && (!billingReady || !plan.purchasable || (paidNow && !manualCheckout && !subscription.canChange && !canReplacePaid)))}
+                  disabled={(isCurrent && !canWithdrawFromCard && !canReplacePaid && !(manualCheckout && plan.slug !== "free")) || !isOwner || redirecting || confirming || (changeInProgress && !canWithdrawFromCard) || (plan.slug !== "free" && (!billingReady || !plan.purchasable || (paidNow && !manualCheckout && !subscription.canChange && !canReplacePaid)))}
                   onClick={() => plan.slug !== "free" && canReplacePaid ? setPendingReplacement(plan) : void requestPlanSwitch(plan)}
                   className={`mt-5 w-full rounded-xl py-2 text-xs font-bold ${
                     isCurrent

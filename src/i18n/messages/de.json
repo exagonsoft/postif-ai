@@ -2778,5 +2778,18 @@
   "billing.downgradeApproval": "Bestätige den neuen Plan in PayPal. Er beginnt, wenn dein aktueller bezahlter Zeitraum endet; dein aktueller Plan verlängert sich nach der Bestätigung nicht mehr.",
   "billing.changeWithdrawn": "Ausstehender Planwechsel zurückgezogen. Dein aktueller Plan bleibt unverändert.",
   "billing.changeAlreadyApproved": "PayPal hat diesen Planwechsel bereits bestätigt; er wird automatisch abgeschlossen.",
-  "billing.noPlanChange": "Es steht kein Planwechsel aus."
+  "billing.noPlanChange": "Es steht kein Planwechsel aus.",
+  "billing.stageApproval": "Warte auf deine Bestätigung in PayPal ({plan})",
+  "billing.stageApprovalHelp": "Es wurde nichts belastet. Fahre in PayPal fort, um zu bestätigen, oder ziehe den Wechsel zurück, um deinen aktuellen Plan zu behalten.",
+  "billing.continuePayPal": "Weiter zu PayPal",
+  "billing.stageConfirming": "PayPal hat den Wechsel bestätigt; Zahlung wird geprüft ({plan})",
+  "billing.stageConfirmingHelp": "Diese Seite fragt PayPal automatisch ab und wechselt deinen Plan, sobald die Zahlung bestätigt ist. Das dauert meist weniger als eine Minute.",
+  "billing.stageScheduled": "{plan} ist für {date} geplant",
+  "billing.stageScheduledHelp": "Dein aktueller Plan bleibt bis dahin aktiv. PayPal belastet den neuen Plan an diesem Datum.",
+  "billing.lockedPending": "Planwechsel sind pausiert, bis PayPal den laufenden Wechsel bestätigt.",
+  "billing.lockedScheduled": "Planwechsel sind pausiert, solange ein Wechsel geplant ist. Er gilt ab Ende des aktuellen bezahlten Zeitraums.",
+  "billing.confirmingReturn": "Bestätigung mit PayPal…",
+  "billing.paypalCancelledTitle": "PayPal-Bestätigung abgebrochen",
+  "billing.paypalCancelled": "Es wurde nichts belastet. Dein Plan hat sich nicht geändert.",
+  "billing.refundInProgress": "Eine Erstattung von {amount} für den ungenutzten Teil deines vorherigen Plans wird in PayPal bearbeitet."
 }

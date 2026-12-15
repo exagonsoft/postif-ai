@@ -27,7 +27,7 @@ registerHooks({
 const { db } = await import("../src/db/index.ts");
 const { billingSubscriptions, billingIntents, billingPayments, billingGrants, billingEvents, billingReversals, billingCreditLots } = await import("../src/db/billing-schema.ts");
 const { workspaces } = await import("../src/db/schema.ts");
-const { allowanceWindow, billingAnniversary, monthlyEquivalent, paidTransactionWindow, replacementCreditAmount, unusedPeriodCents } = await import("../src/lib/billing-policy.ts");
+const { allowanceWindow, billingAnniversary, billingPendingStage, monthlyEquivalent, paidTransactionWindow, replacementCreditAmount, unusedPeriodCents } = await import("../src/lib/billing-policy.ts");
 const { getWorkspaceEntitlements } = await import("../src/lib/entitlements.ts");
 const { getBillingReadiness, validateBillingConfig, verifyPayPalWebhook, verifyPayPalPlan, moneyCents, trustedPayPalUrl, createPayPalPlan, renamePayPalPlan, paypalRequest, checkPayPalCatalogConnection } = await import("../src/lib/paypal.ts");
 const { listPayPalCatalog, readPayPalCatalogPlan } = await import("../src/lib/paypal-catalog.ts");
@@ -176,6 +176,15 @@ test("monthly and annual anniversaries retain their anchor and stop at the paid 
   assert.equal(allowanceWindow(start, end, end), null);
   assert.equal(paidTransactionWindow(start, new Date("2024-03-05"), "month").start.toISOString(), "2024-02-29T12:15:00.000Z");
   assert.equal(paidTransactionWindow(start, new Date("2024-01-01"), "month"), null);
+});
+test("the billing page names what a pending purchase or plan change waits for", () => {
+  assert.equal(billingPendingStage(undefined, "I-OLD"), null);
+  assert.equal(billingPendingStage({ state: "abandoned", paypalSubscriptionId: "I-NEW", pendingRevision: null, expectedStart: null }, "I-OLD"), null);
+  assert.equal(billingPendingStage({ state: "approval_pending", paypalSubscriptionId: "I-NEW", pendingRevision: null, expectedStart: null }, "I-OLD"), "approval");
+  assert.equal(billingPendingStage({ state: "creating", paypalSubscriptionId: null, pendingRevision: null, expectedStart: null }, null), "approval");
+  assert.equal(billingPendingStage({ state: "active", paypalSubscriptionId: "I-NEW", pendingRevision: null, expectedStart: null }, "I-OLD"), "confirming");
+  assert.equal(billingPendingStage({ state: "active", paypalSubscriptionId: "I-NEW", pendingRevision: null, expectedStart: new Date() }, "I-OLD"), "scheduled");
+  assert.equal(billingPendingStage({ state: "active", paypalSubscriptionId: "I-OLD", pendingRevision: {}, expectedStart: null }, "I-OLD"), "revision");
 });
 test("an upgrade refunds the unused part of a paid period, rounded down", () => {
   const start = new Date("2026-01-01T00:00:00Z"), end = new Date("2026-01-31T00:00:00Z");

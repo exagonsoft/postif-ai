@@ -2778,5 +2778,18 @@
   "billing.downgradeApproval": "Aprueba el nuevo plan en PayPal. Empieza cuando termine tu periodo pagado actual; tu plan actual deja de renovarse al aprobarlo.",
   "billing.changeWithdrawn": "Cambio de plan pendiente retirado. Tu plan actual sigue sin cambios.",
   "billing.changeAlreadyApproved": "PayPal ya aprobó este cambio de plan; se completará automáticamente.",
-  "billing.noPlanChange": "No hay ningún cambio de plan pendiente."
+  "billing.noPlanChange": "No hay ningún cambio de plan pendiente.",
+  "billing.stageApproval": "Esperando tu aprobación en PayPal ({plan})",
+  "billing.stageApprovalHelp": "No se ha cobrado nada. Continúa en PayPal para aprobarlo, o retira el cambio para conservar tu plan actual.",
+  "billing.continuePayPal": "Continuar en PayPal",
+  "billing.stageConfirming": "PayPal aprobó el cambio; confirmando el pago ({plan})",
+  "billing.stageConfirmingHelp": "Esta página consulta PayPal automáticamente y cambia tu plan en cuanto se verifica el pago. Suele tardar menos de un minuto.",
+  "billing.stageScheduled": "{plan} está programado para el {date}",
+  "billing.stageScheduledHelp": "Tu plan actual sigue activo hasta entonces. PayPal cobra el nuevo plan en esa fecha.",
+  "billing.lockedPending": "Los cambios de plan están en pausa hasta que PayPal confirme el cambio en curso.",
+  "billing.lockedScheduled": "Los cambios de plan están en pausa mientras haya un cambio programado. Se aplica al terminar el periodo pagado actual.",
+  "billing.confirmingReturn": "Confirmando con PayPal…",
+  "billing.paypalCancelledTitle": "Aprobación de PayPal cancelada",
+  "billing.paypalCancelled": "No se ha cobrado nada. Tu plan no ha cambiado.",
+  "billing.refundInProgress": "Se está procesando en PayPal un reembolso de {amount} por la parte no usada de tu plan anterior."
 }

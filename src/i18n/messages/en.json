@@ -2778,5 +2778,18 @@
   "billing.downgradeApproval": "Approve the new plan in PayPal. It starts when your current paid period ends; your current plan stops renewing once you approve.",
   "billing.changeWithdrawn": "Pending plan change withdrawn. Your current plan continues unchanged.",
   "billing.changeAlreadyApproved": "PayPal already approved this plan change; it completes automatically.",
-  "billing.noPlanChange": "No plan change is pending."
+  "billing.noPlanChange": "No plan change is pending.",
+  "billing.stageApproval": "Waiting for your approval in PayPal ({plan})",
+  "billing.stageApprovalHelp": "Nothing has been charged. Continue in PayPal to approve it, or withdraw the change to keep your current plan.",
+  "billing.continuePayPal": "Continue in PayPal",
+  "billing.stageConfirming": "PayPal approved the change; confirming the payment ({plan})",
+  "billing.stageConfirmingHelp": "This page checks PayPal automatically and switches your plan as soon as the payment is verified. It usually takes under a minute.",
+  "billing.stageScheduled": "{plan} is scheduled for {date}",
+  "billing.stageScheduledHelp": "Your current plan stays active until then. PayPal charges the new plan on that date.",
+  "billing.lockedPending": "Plan changes are paused until PayPal confirms the change in progress.",
+  "billing.lockedScheduled": "Plan changes are paused while a plan change is scheduled. It applies when the current paid period ends.",
+  "billing.confirmingReturn": "Confirming with PayPal…",
+  "billing.paypalCancelledTitle": "PayPal approval cancelled",
+  "billing.paypalCancelled": "Nothing was charged. Your plan has not changed.",
+  "billing.refundInProgress": "A refund of {amount} for the unused part of your previous plan is being processed in PayPal."
 }

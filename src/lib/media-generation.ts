@@ -327,7 +327,7 @@ async function advanceImageFirstVideo(asset: MediaAssetsDocument, reservation: M
   return true;
 }
 /** Whether the finished clip gets anything added by the app: closing card, opening hook or voice-over. */
-const needsFinishing = (asset: MediaAssetsDocument) => asset.assetType === "video" && !!(asset.endCard || asset.hook || asset.narration);
+const needsFinishing = (asset: MediaAssetsDocument) => asset.assetType === "video" && !!(asset.endCard || asset.hook || asset.narration || asset.productFrameUrl);
 /**
  * Finishes the clip in one pass: opening hook, voice-over with captions, and the closing card (logo, name, call to
  * action, link). A slow composition is retried with the same saved Runway task; any other failure keeps the paid
@@ -346,10 +346,12 @@ async function finishVideo(video: Buffer, asset: MediaAssetsDocument, deadline: 
       : asset.productLogoUrl ? (await fetchPublicImage(asset.productLogoUrl, Math.min(Date.now() + 2500, deadline - 6500)).catch(() => null))?.bytes ?? null : null;
   }
   const voice = asset.narration ? await readyNarration(asset.id) : null;
+  // The product's real picture opens the clip exactly as it is; a picture that cannot be loaded is simply left out.
+  const opening = asset.productFrameUrl ? await productOpeningFrame(asset, deadline) : null;
   try {
-    const composed = await composeVideo(video, { portrait: asset.aspectRatio === "9:16", card, logo, hook: asset.hook,
+    const composed = await composeVideo(video, { portrait: asset.aspectRatio === "9:16", card, logo, hook: asset.hook, opening,
       narration: voice && asset.narration ? { ...voice, text: asset.narration } : null, deadline: deadline - 1500 });
-    mediaDiagnostic("finish", { card: card ? logo ? "with_logo" : "text_only" : "none", hook: !!asset.hook, voice: !!voice });
+    mediaDiagnostic("finish", { card: card ? logo ? "with_logo" : "text_only" : "none", hook: !!asset.hook, voice: !!voice, opening: !!opening });
     return composed;
   } catch (error) {
     // A first timeout is retried on the next pass with the same paid video (the worker records it in generationError);
@@ -417,9 +419,12 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
         } else if (!asset.providerJobId && imageFirstVideo(reservation.model)) {
           if (!await advanceImageFirstVideo(asset, reservation, payer.key, deadline)) continue;
         } else if (!asset.providerJobId) {
-          // A real picture of the product opens the clip when the director chose one; otherwise the scene is text only.
-          const frame = asset.productFrameUrl ? await productOpeningFrame(asset, deadline) : null;
-          if (asset.productFrameUrl) mediaDiagnostic("frame", { kind: asset.assetType, result: frame ? "submitted" : "unavailable" });
+          // Video models redraw every frame and garble the small text of a product screenshot. A video is therefore
+          // rendered from its text scene, and the real picture opens it untouched when the clip is finished. A GIF has
+          // no opening, so it still starts from the picture.
+          const pictureStart = asset.assetType === "gif" && !!asset.productFrameUrl;
+          const frame = pictureStart ? await productOpeningFrame(asset, deadline) : null;
+          if (asset.productFrameUrl) mediaDiagnostic("frame", { kind: asset.assetType, result: !pictureStart ? "opening_still" : frame ? "submitted" : "unavailable" });
           const response = await fetch(`https://api.dev.runwayml.com/v1/${frame ? "image_to_video" : "text_to_video"}`, {
             method: "POST", headers: runwayHeaders(payer.key),
             body: JSON.stringify({ model: reservation.model, ...(frame ? { promptImage: `data:image/jpeg;base64,${frame.toString("base64")}` } : {}),
@@ -452,7 +457,7 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
             video = await readLimitedResponse(await fetch(url, { signal: deadlineSignal(deadline - 9000, 6000) }));
             const verdict = await sampleFrames(video, { deadline: deadline - 8000 })
               .then(frames => reviewVideoQuality({ workspaceId: asset.workspaceId, assetId: asset.id, taskId: asset.providerJobId ?? "", request: asset.prompt,
-                productFacts: asset.productFacts, productPicture: !!asset.productFrameUrl, frames, deadline: deadline - 1500 }))
+                productFacts: asset.productFacts, productPicture: false, frames, deadline: deadline - 1500 }))
               .catch(() => null);
             const qualityCheck = { verdict: verdict?.verdict ?? "skipped" as const, problem: verdict?.problem ?? "", checkedAt: new Date() };
             mediaDiagnostic("quality", { kind: asset.assetType, result: qualityCheck.verdict });

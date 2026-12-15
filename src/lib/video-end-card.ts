@@ -84,12 +84,18 @@ export async function appendEndCard(video: Buffer, card: EndCard, options: { por
   return composeVideo(video, { ...options, card });
 }
 
+/** How long the product picture opens a clip, and the fade from it into the clip. */
+export const OPENING_SECONDS = 2;
+const OPENING_FADE = 0.5;
+
 export interface ComposeOptions {
   portrait: boolean; deadline?: number;
   /** Closing card with logo, name, call to action and link. */
   card?: EndCard | null; logo?: Buffer | null;
   /** Short opening line shown at the top for the first seconds. */
   hook?: string | null;
+  /** A real product picture (JPEG/PNG, already fitted to the clip's shape) shown untouched before the clip, with a slow push-in. */
+  opening?: Buffer | null;
   /** Voice-over (mp3) and the words it says, burned in as captions in time with it. */
   narration?: { audio: Buffer; seconds: number; text: string } | null;
 }
@@ -106,7 +112,8 @@ export async function composeVideo(video: Buffer, options: ComposeOptions) {
   const withCard = !!card && !!(text.name || text.url);
   const hook = options.hook?.replace(/\s+/g, " ").trim().slice(0, 60) || "";
   const narration = options.narration?.audio.length && options.narration.seconds > 0 ? options.narration : null;
-  if (!withCard && !hook && !narration) return video;
+  const opening = !!options.opening?.length;
+  if (!withCard && !hook && !narration && !opening) return video;
   const ffmpeg = resolveFfmpegPath();
   const directory = await mkdtemp(path.join(tmpdir(), "postif-endcard-"));
   try {
@@ -114,8 +121,11 @@ export async function composeVideo(video: Buffer, options: ComposeOptions) {
     await writeFile(path.join(directory, "video.mp4"), video);
     await copyFile(path.join(FONTS, "Poppins-Bold.ttf"), path.join(directory, "bold.ttf"));
     await copyFile(path.join(FONTS, "Poppins-Medium.ttf"), path.join(directory, "medium.ttf"));
-    const seconds = await videoSeconds(ffmpeg, path.join(directory, "video.mp4"), options.deadline);
-    if (seconds <= FADE_SECONDS) throw new Error("The generated video is too short to finish.");
+    const clipSeconds = await videoSeconds(ffmpeg, path.join(directory, "video.mp4"), options.deadline);
+    if (clipSeconds <= FADE_SECONDS) throw new Error("The generated video is too short to finish.");
+    if (opening) await writeFile(path.join(directory, "opening.img"), options.opening!);
+    // The opening picture plays first and fades into the clip; hook, captions and voice run over both.
+    const seconds = clipSeconds + (opening ? OPENING_SECONDS : 0);
     const logo = withCard && !!options.logo?.length;
     if (logo) await writeFile(path.join(directory, "logo.img"), options.logo!);
     // Over the clip: the hook at the top, the captions in the lower third (above the networks' own buttons).
@@ -163,10 +173,22 @@ export async function composeVideo(video: Buffer, options: ComposeOptions) {
     if (withCard) inputs.push("-f", "lavfi", "-i", `color=c=0x0B0A14:s=${width}x${height}:r=24:d=${CARD_SECONDS + FADE_SECONDS}`);
     const logoInput = logo ? next++ : -1;
     if (logo) inputs.push("-loop", "1", "-t", String(CARD_SECONDS + FADE_SECONDS), "-i", "logo.img");
+    const openingInput = opening ? next++ : -1;
+    if (opening) inputs.push("-i", "opening.img");
     const voiceInput = narration ? next++ : -1;
     if (narration) inputs.push("-i", "voice.mp3");
-    const clip = `[0:v]${[`scale=${width}:${height}:force_original_aspect_ratio=increase`, `crop=${width}:${height}`, "fps=24", "format=yuv420p", "setsar=1", ...overlays].join(",")}`;
+    const fitted = [`scale=${width}:${height}:force_original_aspect_ratio=increase`, `crop=${width}:${height}`, "fps=24", "format=yuv420p", "setsar=1"];
+    const introFrames = Math.round((OPENING_SECONDS + OPENING_FADE) * 24);
+    // Drawn at twice the size before the push-in so the slow zoom does not shimmer.
+    const intro = opening ? [
+      `[${openingInput}:v]scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase,crop=${width * 2}:${height * 2},` +
+        `zoompan=z='1+0.06*on/${introFrames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${introFrames}:s=${width}x${height}:fps=24,format=yuv420p,setsar=1[intro]`,
+      `[0:v]${fitted.join(",")}[raw]`,
+      `[intro][raw]xfade=transition=fade:duration=${OPENING_FADE}:offset=${OPENING_SECONDS}[body]`,
+    ] : [];
+    const clip = opening ? `[body]${overlays.length ? overlays.join(",") : "null"}` : `[0:v]${[...fitted, ...overlays].join(",")}`;
     const filter = [
+      ...intro,
       withCard ? `${clip}[clip]` : `${clip}[vout]`,
       ...(withCard ? [
         `[${cardInput}:v]${[bar, ...draw].join(",")}[base]`,

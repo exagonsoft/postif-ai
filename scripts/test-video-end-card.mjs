@@ -129,3 +129,20 @@ test("a clip gets its hook, captions and voice-over in one pass, with and withou
   assert.doesNotMatch(spawnSync(ffmpeg, ["-hide_banner", "-i", "pipe:0"], { input: hooked, encoding: "buffer" }).stderr.toString(), /Audio:/);
   assert.equal(await composeVideo(video, { portrait: true, hook: "  ", narration: null, card: null }), video, "nothing to add");
 });
+
+test("the product picture opens the clip untouched, then fades into it, before captions and the closing card", async () => {
+  const { composeVideo, OPENING_SECONDS } = await import("../src/lib/video-end-card.ts");
+  // The generated clip is solid red; the product picture is solid blue, so each second shows which one is on screen.
+  const video = await make(["-f", "lavfi", "-i", "color=c=red:s=720x1280:r=24:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"]);
+  const picture = await make(["-f", "lavfi", "-i", "color=c=blue:s=720x1280", "-frames:v", "1", "-f", "image2", "-c:v", "png"]);
+  const opened = await composeVideo(video, { portrait: true, opening: picture });
+  assert.ok(Math.abs(await seconds(opened) - (4 + OPENING_SECONDS)) < 0.3, "the opening adds its seconds to the clip");
+  // Seeks after decoding the whole input from stdin (spawnSync feeds it) and averages the frame down to one pixel.
+  const colourAt = (input, time) => [...spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-ss", String(time), "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { input, encoding: "buffer", maxBuffer: 1024 * 1024 }).stdout];
+  const [r0, , b0] = colourAt(opened, 0.5);
+  assert.ok(b0 > 150 && r0 < 80, `the picture is shown first (rgb ${r0},${b0})`);
+  const [r1, , b1] = colourAt(opened, OPENING_SECONDS + 2);
+  assert.ok(r1 > 150 && b1 < 80, `then the clip plays (rgb ${r1},${b1})`);
+  const full = await composeVideo(video, { portrait: true, opening: picture, card, logo: null, hook: "Meet Pinity" });
+  assert.ok(Math.abs(await seconds(full) - (4 + OPENING_SECONDS + 2.5)) < 0.3, "opening + clip + closing card");
+});

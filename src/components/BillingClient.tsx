@@ -15,6 +15,8 @@ import {
   CreditCard,
 } from "lucide-react";
 
+/** The server quote shown before an upgrade or downgrade of a paid PayPal subscription. */
+interface PlanQuote { kind: "upgrade" | "downgrade"; plan: Pick<PlanDefinition, "slug" | "catalogVersionId">; planName: string; currentPlanName: string; interval: "month" | "year"; chargeCents: number; refundCents?: number; netCents?: number; monthlyCredits: number; paidThrough: string }
 interface ManualRequest { reference: string; planName: string; interval: string; amount: number; currency: string; instructions: string }
 
 interface UsageRow {
@@ -62,7 +64,7 @@ export function BillingClient({
   keyValidated: boolean;
   preferredModel: string;
   usageRecords: UsageRow[];
-  subscription: { status: string; paidThrough: string | null; cancelAtPeriodEnd: boolean; hasCustomer: boolean; canChange: boolean; pendingPlanSlug: string | null; pendingInterval: string | null; pendingEffectiveAt: string | null; pendingReplacement?: boolean };
+  subscription: { status: string; paidThrough: string | null; cancelAtPeriodEnd: boolean; hasCustomer: boolean; canChange: boolean; pendingPlanSlug: string | null; pendingInterval: string | null; pendingEffectiveAt: string | null; pendingReplacement?: boolean; pendingPlanChange?: boolean };
   billingReady: boolean;
   billingMissing: string[];
   isOwner: boolean;
@@ -96,6 +98,7 @@ export function BillingClient({
   const [saving, setSaving] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [pendingReplacement, setPendingReplacement] = useState<Pick<PlanDefinition, "slug" | "catalogVersionId"> | null>(null);
+  const [planQuote, setPlanQuote] = useState<PlanQuote | null>(null);
   const canWithdrawCheckout = currentPlanSlug === "free" && !!subscription.pendingPlanSlug && !subscription.pendingReplacement;
   const hasApprovedSubscription = subscription.hasCustomer && !["inactive", "APPROVAL_PENDING"].includes(subscription.status);
   const cancelledPaid = subscription.status === "CANCELLED" && subscription.hasCustomer && !!subscription.paidThrough && new Date(subscription.paidThrough) > new Date();
@@ -190,6 +193,40 @@ export function BillingClient({
       toast(t("billing.unavailable"), t("billing.paypalOpenError"), "error");
     } finally { setRedirecting(false); }
   };
+  /** A paid PayPal subscriber moving to another plan sees what it costs before PayPal opens. */
+  const requestPlanSwitch = async (plan: Pick<PlanDefinition, "slug" | "catalogVersionId">) => {
+    if (plan.slug === "free" || !subscription.canChange || paymentProvider !== "paypal") return handlePlanSwitch(plan);
+    setRedirecting(true);
+    try {
+      const res = await fetch("/api/billing", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "quote_change", planSlug: plan.slug, catalogVersionId: plan.catalogVersionId, billingCycle: cycle }) });
+      const data = await res.json();
+      if (!res.ok) { toast(t("billing.switchBlocked"), message(data.error) || t("billing.retry"), "error"); return; }
+      if (data.kind === "upgrade" || data.kind === "downgrade") { setPlanQuote({ ...data, plan }); return; }
+    } catch { toast(t("billing.unavailable"), t("billing.serverUnavailable"), "error"); return; }
+    finally { setRedirecting(false); }
+    await handlePlanSwitch(plan);
+  };
+  const withdrawPlanChange = async () => {
+    setRedirecting(true);
+    try {
+      const res = await fetch("/api/billing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "withdraw_change" }) });
+      const data = await res.json();
+      if (!res.ok) { toast(t("billing.switchBlocked"), message(data.error) || t("billing.retry"), "error"); return; }
+      toast(t("billing.changeSaved"), message(data.message));
+      router.refresh();
+    } catch { toast(t("billing.unavailable"), t("billing.serverUnavailable"), "error"); }
+    finally { setRedirecting(false); }
+  };
+  const money = (cents: number) => formatNumber(cents / 100, { style: "currency", currency: "USD" });
+  const quoteText = (quote: PlanQuote) => {
+    const cycleName = t(quote.interval === "year" ? "common.annual" : "common.monthly");
+    return quote.kind === "upgrade"
+      ? t("billing.upgradeQuote", { plan: quote.planName, current: quote.currentPlanName, charge: money(quote.chargeCents), cycle: cycleName,
+        refund: money(quote.refundCents ?? 0), net: money(quote.netCents ?? quote.chargeCents), credits: formatNumber(quote.monthlyCredits) })
+      : t("billing.downgradeQuote", { plan: quote.planName, current: quote.currentPlanName, charge: money(quote.chargeCents), cycle: cycleName,
+        date: formatDate(quote.paidThrough) });
+  };
   const openPortal = async () => {
     setRedirecting(true);
     try {
@@ -229,6 +266,14 @@ export function BillingClient({
           setPendingReplacement(null);
           void handlePlanSwitch(plan);
         }} />
+      <ConfirmDialog open={planQuote !== null} title={planQuote ? t(planQuote.kind === "upgrade" ? "billing.upgradeTitle" : "billing.downgradeTitle", { plan: planQuote.planName }) : ""}
+        description={planQuote ? quoteText(planQuote) : ""} confirmLabel={t("dialog.continue")} cancelLabel={t("dialog.cancel")}
+        onCancel={() => setPlanQuote(null)} onConfirm={() => {
+          if (!planQuote) return;
+          const { plan } = planQuote;
+          setPlanQuote(null);
+          void handlePlanSwitch(plan);
+        }} />
       <div className="surface-card rounded-3xl p-6 text-sm">
         <p>{t("billing.currentAccess")} <strong>{currentPlanSlug === "free" ? t("billing.free") : currentPlanSlug.replaceAll("_", " ")}</strong>{currentPlanSlug === "free" && t("billing.freeActive")}</p>
         <p>{t(manualLedger ? "billing.manualStatus" : "billing.paypalStatus")} <strong>{subscription.status}</strong></p>
@@ -238,6 +283,9 @@ export function BillingClient({
           {canWithdrawCheckout ? <>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.pendingExplanation")}</p>
             <button type="button" disabled={!isOwner || redirecting} onClick={() => handlePlanSwitch({ slug: "free" })} className="mt-3 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.withdraw")}</button>
+          </> : subscription.pendingPlanChange ? <>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.pendingPlanChange")}</p>
+            <button type="button" data-withdraw-change disabled={!isOwner || redirecting} onClick={withdrawPlanChange} className="mt-3 rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-50">{t("billing.withdrawChange")}</button>
           </> : <p className="mt-1 text-xs text-[var(--text-secondary)]">{t("billing.verifiedTerms")}</p>}
         </div>}
         <p className="mt-2 text-xs text-[var(--text-secondary)]">{t("billing.paymentPolicy")}</p>
@@ -427,7 +475,7 @@ export function BillingClient({
                 <button
                   type="button"
                   disabled={(isCurrent && !canWithdrawFromCard && !canReplacePaid && !(manualCheckout && plan.slug !== "free")) || !isOwner || redirecting || (plan.slug !== "free" && (!billingReady || !plan.purchasable || (paidNow && !manualCheckout && !subscription.canChange && !canReplacePaid)))}
-                  onClick={() => plan.slug !== "free" && canReplacePaid ? setPendingReplacement(plan) : void handlePlanSwitch(plan)}
+                  onClick={() => plan.slug !== "free" && canReplacePaid ? setPendingReplacement(plan) : void requestPlanSwitch(plan)}
                   className={`mt-5 w-full rounded-xl py-2 text-xs font-bold ${
                     isCurrent
                       ? "bg-emerald-500/20 text-emerald-300"

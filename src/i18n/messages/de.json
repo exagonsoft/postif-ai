@@ -436,7 +436,7 @@
   "billing.verifiedTerms": "Neue Konditionen erfordern eine bestätigte Zahlung.",
   "billing.paymentPolicy": "Keine Testzeiträume. Bezahlter Zugang wird erst nach bestätigter Zahlung aktiviert. Enthaltene Credits werden monatlich erneuert; übertragene und Ausgleichs-Credits aus einem Wechsel eines gekündigten Tarifs verfallen nicht. Nach Ablauf gilt Kostenlos mit BYOK; Arbeitsbereichsdaten bleiben erhalten. Zusätzliche Credit-Pakete verfallen nicht und bleiben bei Verlängerungen und Tarifwechseln erhalten.",
   "billing.refundPolicy": "Bestätigte Erstattungen, Rückbuchungen oder zugunsten des Käufers entschiedene Streitfälle machen den betroffenen Zeitraum und ungenutzte Ausgleichs-Credits ungültig, ohne Daten zu löschen. Ein offener Streitfall allein entzieht keinen Zugang.",
-  "billing.revisionPolicy": "Änderungen innerhalb desselben Produkts eines aktiven Abonnements gelten ab der nächsten bestätigten bezahlten Verlängerung. Ein gekündigtes Abonnement mit bezahltem Zugang kann nach Bestätigung neu abgeschlossen werden; die verbleibende Zeit wird in nicht verfallende KI-Credits umgerechnet.",
+  "billing.revisionPolicy": "Ein Upgrade auf einen höheren Plan beginnt, sobald seine Zahlung bestätigt ist, und der ungenutzte Teil deines aktuellen Plans wird über PayPal erstattet. Ein Downgrade beginnt, wenn der aktuelle bezahlte Zeitraum endet, ohne Erstattung. Wechsel des Abrechnungszyklus im selben Plan gelten ab der nächsten bestätigten bezahlten Verlängerung.",
   "billing.billingUnavailable": "Abrechnung nicht verfügbar.",
   "billing.configurationRequired": "Betreiberkonfiguration erforderlich: {fields}.",
   "billing.disabled": "Die Abrechnung wurde vom Betreiber deaktiviert.",
@@ -2767,5 +2767,16 @@
   "customer.agent.planningNeedsPlan": "Die wöchentliche KI-Planung und der Marketing-Agent sind in den Tarifen Pro und Agency enthalten. Mit deinem Tarif kannst du weiterhin Beiträge im AI Content Studio erstellen.",
   "customer.agent.seePlans": "Tarife ansehen",
   "brandIntel.page.name": "Markenname",
-  "brandIntel.page.nameHelp": "Wird in deinen Beiträgen, Vorschauen, Videos und in der ganzen App verwendet."
+  "brandIntel.page.nameHelp": "Wird in deinen Beiträgen, Vorschauen, Videos und in der ganzen App verwendet.",
+  "billing.upgradeTitle": "Auf {plan} upgraden",
+  "billing.downgradeTitle": "Zu {plan} wechseln",
+  "billing.upgradeQuote": "{plan} beginnt, sobald PayPal die erste Zahlung von {charge} ({cycle}) bestätigt. Dann wird dein {current}-Abo gekündigt und der ungenutzte Teil seiner letzten Zahlung, {refund}, auf dein PayPal-Konto erstattet. Nettokosten heute: {net}. Die enthaltenen KI-Credits werden zu {credits} pro Monat; gekaufte Credit-Pakete bleiben erhalten. Fortfahren?",
+  "billing.downgradeQuote": "Du behältst {current} bis {date}. Danach beginnt {plan} für {charge} ({cycle}). PayPal bittet dich jetzt, das neue Abo zu bestätigen; dein {current}-Abo verlängert sich nach der Bestätigung nicht mehr. Der laufende Zeitraum wird nicht erstattet. Fortfahren?",
+  "billing.pendingPlanChange": "Bestätige diesen Planwechsel in PayPal, um ihn abzuschließen, oder ziehe ihn zurück, um deinen aktuellen Plan zu behalten.",
+  "billing.withdrawChange": "Wechsel zurückziehen",
+  "billing.upgradeApproval": "Bestätige den neuen Plan in PayPal. Er beginnt, sobald seine erste Zahlung bestätigt ist; dann wird der ungenutzte Teil deines aktuellen Plans auf dein PayPal-Konto erstattet.",
+  "billing.downgradeApproval": "Bestätige den neuen Plan in PayPal. Er beginnt, wenn dein aktueller bezahlter Zeitraum endet; dein aktueller Plan verlängert sich nach der Bestätigung nicht mehr.",
+  "billing.changeWithdrawn": "Ausstehender Planwechsel zurückgezogen. Dein aktueller Plan bleibt unverändert.",
+  "billing.changeAlreadyApproved": "PayPal hat diesen Planwechsel bereits bestätigt; er wird automatisch abgeschlossen.",
+  "billing.noPlanChange": "Es steht kein Planwechsel aus."
 }

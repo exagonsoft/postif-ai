@@ -436,7 +436,7 @@
   "billing.verifiedTerms": "New terms require verified payment.",
   "billing.paymentPolicy": "No trials. Paid access activates only after verified payment. Included credits reset each paid anniversary month; credits carried over from a cancelled-plan replacement and compensation credits do not expire. Expiry returns to Free BYOK without deleting workspace data. Extra credit packs never expire and are kept through renewals and plan changes.",
   "billing.refundPolicy": "Confirmed refunds, reversals or buyer-winning disputes invalidate the affected paid term and unused compensation credits, without deleting data. A pending dispute alone does not revoke access.",
-  "billing.revisionPolicy": "Same-product changes to an active subscription apply at the next verified paid renewal. A cancelled paid subscription can be replaced with a new purchase after confirmation; the remaining paid time is converted to nonexpiring AI credits.",
+  "billing.revisionPolicy": "Upgrading to a higher plan starts it as soon as its payment is verified, and the unused part of your current plan is refunded to PayPal. Downgrading starts the new plan when the current paid period ends, without a refund. Billing-cycle changes of the same plan apply at the next verified paid renewal.",
   "billing.billingUnavailable": "Billing unavailable.",
   "billing.configurationRequired": "Operator configuration required: {fields}.",
   "billing.disabled": "Billing is disabled by the operator.",
@@ -2767,5 +2767,16 @@
   "customer.agent.planningNeedsPlan": "Weekly AI planning and the marketing agent are included in the Pro and Agency plans. On your plan you can keep creating posts in AI Content Studio.",
   "customer.agent.seePlans": "See plans",
   "brandIntel.page.name": "Brand name",
-  "brandIntel.page.nameHelp": "Used in your posts, previews, videos and across the app."
+  "brandIntel.page.nameHelp": "Used in your posts, previews, videos and across the app.",
+  "billing.upgradeTitle": "Upgrade to {plan}",
+  "billing.downgradeTitle": "Change to {plan}",
+  "billing.upgradeQuote": "{plan} starts as soon as PayPal verifies its first payment of {charge} ({cycle}). Your {current} subscription is then cancelled and the unused part of its last payment, {refund}, is refunded to your PayPal account. Net cost today: {net}. Included AI credits become {credits} per month; purchased credit packs are kept. Continue?",
+  "billing.downgradeQuote": "You keep {current} until {date}. Then {plan} starts at {charge} ({cycle}). PayPal asks you to approve the new subscription now, and your {current} subscription stops renewing once you approve. The current period is not refunded. Continue?",
+  "billing.pendingPlanChange": "Approve this plan change in PayPal to complete it, or withdraw it to keep your current plan.",
+  "billing.withdrawChange": "Withdraw change",
+  "billing.upgradeApproval": "Approve the new plan in PayPal. It starts once its first payment is verified; the unused part of your current plan is then refunded to your PayPal account.",
+  "billing.downgradeApproval": "Approve the new plan in PayPal. It starts when your current paid period ends; your current plan stops renewing once you approve.",
+  "billing.changeWithdrawn": "Pending plan change withdrawn. Your current plan continues unchanged.",
+  "billing.changeAlreadyApproved": "PayPal already approved this plan change; it completes automatically.",
+  "billing.noPlanChange": "No plan change is pending."
 }

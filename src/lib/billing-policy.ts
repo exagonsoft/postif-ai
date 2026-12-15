@@ -51,3 +51,18 @@ export function replacementCreditAmount(amountCents: number, start: Date, end: D
   if (credits > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Replacement credit amount exceeds the supported limit.");
   return Number(credits);
 }
+
+/** The unused part of a paid period, in cents, rounded down so a refund never exceeds what was paid. */
+export function unusedPeriodCents(amountCents: number, start: Date, end: Date, at: Date) {
+  const from = start.getTime(), until = end.getTime(), now = at.getTime();
+  if (!Number.isSafeInteger(amountCents) || amountCents < 0 ||
+    !Number.isSafeInteger(from) || !Number.isSafeInteger(until) || !Number.isSafeInteger(now) || until <= from) {
+    throw new Error("Paid period requires reconciliation before calculating its unused part.");
+  }
+  if (now >= until || !amountCents) return 0;
+  return Number(BigInt(amountCents) * BigInt(until - Math.max(now, from)) / BigInt(until - from));
+}
+/** Price per month of a plan on a billing interval, used to tell an upgrade from a downgrade. */
+export function monthlyEquivalent(plan: { monthlyPrice: number; annualMonthlyPrice: number }, interval: "month" | "year") {
+  return interval === "year" ? plan.annualMonthlyPrice : plan.monthlyPrice;
+}

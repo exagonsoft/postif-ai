@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { workspaces } from "@/db/schema";
-import { billingSubscriptions, billingIntents, billingPayments, billingGrants, billingEvents, billingReversals, billingCreditLots, type BillingIntent, type BillingPayment } from "@/db/billing-schema";
-import { allowanceWindow, paidTransactionWindow, replacementCreditAmount } from "./billing-policy";
+import { billingSubscriptions, billingIntents, billingPayments, billingGrants, billingEvents, billingReversals, billingCreditLots, type BillingIntent, type BillingPayment, type BillingSubscription } from "@/db/billing-schema";
+import { allowanceWindow, monthlyEquivalent, paidTransactionWindow, replacementCreditAmount, unusedPeriodCents } from "./billing-policy";
 import { permanentCredits } from "./ai-credit-wallet";
 import { completePayPalCreditPack, revokeCreditPackPayment } from "./credit-packs";
 import { getPurchasablePlan } from "./billing-catalog";
@@ -50,7 +50,30 @@ async function stopRenewal(id: string, deadline?: number) {
   if (!canceled.has(stopped.status)) throw new BillingError("PayPal cancellation is awaiting reconciliation.", 409);
   return stopped;
 }
-async function checkoutLocked(workspaceId: number, planSlug: string, interval: BillingInterval, expectedVersionId?: number, replacePaid = false) {
+export const UPGRADE_APPROVAL = "Approve the new plan in PayPal. It starts once its first payment is verified; the unused part of your current plan is then refunded to your PayPal account.";
+export const DOWNGRADE_APPROVAL = "Approve the new plan in PayPal. It starts when your current paid period ends; your current plan stops renewing once you approve.";
+/** The verified payment of an active subscription that a plan change starts from. */
+async function planChangeSource(workspaceId: number, record: BillingSubscription) {
+  const environment = getPayPalEnvironment();
+  if (record.status !== "ACTIVE" || !record.paypalSubscriptionId || !record.latestPaymentId || record.environment !== environment) {
+    throw new BillingError("Plan changes require a currently paid active subscription. Cancelled subscriptions require a new purchase after expiry.", 409);
+  }
+  const [intent] = await db.find(billingIntents, { workspaceId, paypalSubscriptionId: record.paypalSubscriptionId, environment });
+  const [payment] = await db.find(billingPayments, { workspaceId, paymentKey: record.latestPaymentId, environment });
+  const [reversal] = await db.find(billingReversals, { paymentKey: record.latestPaymentId });
+  if (!intent || !payment || reversal || payment.invalidatedAt || payment.currency !== "USD" || payment.paypalSubscriptionId !== record.paypalSubscriptionId) {
+    throw new BillingError("The previous payment requires reconciliation before replacing the plan.", 409);
+  }
+  if (intent.pendingRevision) throw new BillingError("Resolve the existing pending PayPal change before choosing another.", 409);
+  const remote = await subscription(record.paypalSubscriptionId);
+  checkBinding(intent, remote);
+  if (remote.status !== "ACTIVE") throw new BillingError("Plan changes require a currently paid active subscription. Cancelled subscriptions require a new purchase after expiry.", 409);
+  if (remote.billing_info?.last_payment?.time && (!record.latestPaymentTime || new Date(remote.billing_info.last_payment.time) > record.latestPaymentTime)) {
+    throw new BillingError("An existing PayPal payment needs reconciliation before another purchase.", 409);
+  }
+  return { paypalSubscriptionId: record.paypalSubscriptionId, paymentKey: payment.paymentKey };
+}
+async function checkoutLocked(workspaceId: number, planSlug: string, interval: BillingInterval, expectedVersionId?: number, replacePaid = false, change?: "upgrade" | "downgrade") {
   const environment = getPayPalEnvironment();
   let [record] = await db.upsert(billingSubscriptions, "workspaceId", { workspaceId, environment }, {});
   if (isManualLedger(record.environment)) {
@@ -72,7 +95,13 @@ async function checkoutLocked(workspaceId: number, planSlug: string, interval: B
   const paymentPolicy = getPayPalPaymentPolicy(providerPlan);
   const paid = record.environment === environment && record.paidThrough && record.paidThrough > new Date();
   let replacementPaymentKey: string | undefined;
-  if (paid) {
+  let upgradeFrom: BillingIntent["upgradeFrom"] = null;
+  let expectedStart: Date | null = null;
+  if (paid && change) {
+    const source = await planChangeSource(workspaceId, record);
+    // An upgrade starts as soon as it is paid; a downgrade starts when the current paid period ends.
+    if (change === "upgrade") upgradeFrom = source; else expectedStart = record.paidThrough;
+  } else if (paid) {
     if (!replacePaid || record.status !== "CANCELLED" || !record.paypalSubscriptionId || !record.latestPaymentId) throw new BillingError("Existing paid access remains active. Confirm replacement of a cancelled subscription before purchasing another plan.", 409);
     const [previousIntent] = await db.find(billingIntents, { workspaceId, paypalSubscriptionId: record.paypalSubscriptionId, environment });
     const [payment] = await db.find(billingPayments, { workspaceId, paymentKey: record.latestPaymentId, environment });
@@ -90,7 +119,8 @@ async function checkoutLocked(workspaceId: number, planSlug: string, interval: B
     }
     replacementPaymentKey = payment.paymentKey;
   }
-  if (record.paypalSubscriptionId) {
+  // A plan change keeps the current subscription renewing until the new one is approved or paid.
+  if (record.paypalSubscriptionId && !change) {
     const stopped = await stopRenewal(record.paypalSubscriptionId);
     const lastPayment = stopped.billing_info?.last_payment?.time;
     if (lastPayment && (!record.latestPaymentTime || new Date(lastPayment) > record.latestPaymentTime)) {
@@ -102,7 +132,7 @@ async function checkoutLocked(workspaceId: number, planSlug: string, interval: B
     const [created] = await tx.insert(billingIntents, {
       workspaceId, environment, requestKey: crypto.randomUUID(), bindingKey: crypto.randomUUID(),
       planVersionId: mapping.versionId, planSnapshot: { ...mapping.definition, catalogVersionId: mapping.versionId }, paypalPlanId: mapping.paypalPlanId,
-      paypalProductId: mapping.paypalProductId, paymentPolicy, interval, expectedStart: null, replacementPaymentKey,
+      paypalProductId: mapping.paypalProductId, paymentPolicy, interval, expectedStart, replacementPaymentKey, upgradeFrom,
       replacesSubscriptionId: record.paypalSubscriptionId,
     });
     if (replacementPaymentKey) await tx.insert(billingCreditLots, {
@@ -213,7 +243,12 @@ export async function changeBillingSubscription(workspaceId: number, planSlug: s
     }
     if (remote.status !== "ACTIVE" || !record.paidThrough || record.paidThrough <= new Date()) throw new BillingError("Plan changes require a currently paid active subscription. Cancelled subscriptions require a new purchase after expiry.", 409);
     const mapping = await getPurchasablePlan(planSlug, interval, expectedVersionId);
-    if (mapping.paypalProductId !== intent.paypalProductId) throw new BillingError("PayPal cannot revise between products. Cancel, retain paid access, then purchase the new product after expiry.", 409);
+    if (mapping.paypalProductId !== intent.paypalProductId) {
+      // PayPal cannot revise between products, so another plan is a new subscription that replaces this one.
+      const change = planChangeKind(mapping.definition, interval, record.planSnapshot || intent.planSnapshot, record.interval);
+      const url = await checkoutLocked(workspaceId, planSlug, interval, expectedVersionId, false, change);
+      return { url, message: change === "upgrade" ? UPGRADE_APPROVAL : DOWNGRADE_APPROVAL };
+    }
     if (!intent.pendingRevision && mapping.paypalPlanId === intent.paypalPlanId) return { message: "This subscription already uses the selected terms." };
     if (intent.pendingRevision && (intent.pendingRevision.versionId !== mapping.versionId || intent.pendingRevision.interval !== interval)) throw new BillingError("Resolve the existing pending PayPal change before choosing another.", 409);
     const revision = intent.pendingRevision || { versionId: mapping.versionId, definition: { ...mapping.definition, catalogVersionId: mapping.versionId },
@@ -243,6 +278,67 @@ export async function changeBillingSubscription(workspaceId: number, planSlug: s
     }
     return { message: "PayPal accepted the change. New terms begin only at the next verified paid renewal; no proration." };
   });
+}
+function planChangeKind(next: { monthlyPrice: number; annualMonthlyPrice: number }, interval: BillingInterval, current: { monthlyPrice: number; annualMonthlyPrice: number }, currentInterval: BillingInterval) {
+  return monthlyEquivalent(next, interval) > monthlyEquivalent(current, currentInterval) ? "upgrade" as const : "downgrade" as const;
+}
+/** What choosing a plan does to an active PayPal subscription, with the amounts to show before confirming. */
+export async function quotePlanChange(workspaceId: number, planSlug: string, interval: BillingInterval, expectedVersionId?: number) {
+  const [record] = await db.find(billingSubscriptions, { workspaceId });
+  if (!record?.planSnapshot || !record.paidThrough || record.paidThrough <= new Date() || record.status !== "ACTIVE" ||
+    !record.paypalSubscriptionId || record.environment !== getPayPalEnvironment()) return { kind: "purchase" as const };
+  const [intent] = await db.find(billingIntents, { workspaceId, paypalSubscriptionId: record.paypalSubscriptionId, environment: record.environment });
+  const mapping = await getPurchasablePlan(planSlug, interval, expectedVersionId);
+  if (!intent || mapping.paypalProductId === intent.paypalProductId) return { kind: "revision" as const };
+  const kind = planChangeKind(mapping.definition, interval, record.planSnapshot, record.interval);
+  const quote = { planName: mapping.definition.name, currentPlanName: record.planSnapshot.name, interval, chargeCents: catalogAmount(mapping.definition, interval),
+    monthlyCredits: mapping.definition.includedMonthlyCredits, paidThrough: record.paidThrough.toISOString() };
+  if (kind === "downgrade") return { kind, ...quote };
+  const [payment] = record.latestPaymentId ? await db.find(billingPayments, { paymentKey: record.latestPaymentId, workspaceId }) : [];
+  const refundCents = payment && !payment.invalidatedAt && payment.paypalSubscriptionId === record.paypalSubscriptionId ?
+    unusedPeriodCents(payment.amountPaid, payment.periodStart, payment.periodEnd, new Date()) : 0;
+  return { kind, ...quote, refundCents, netCents: quote.chargeCents - refundCents };
+}
+/** Withdraws an upgrade or downgrade that PayPal has not approved yet; the current plan continues unchanged. */
+export async function withdrawPlanChange(workspaceId: number) {
+  await refreshPayPalCredentials();
+  return locked(workspaceId, async () => {
+    const [record] = await db.find(billingSubscriptions, { workspaceId });
+    const [intent] = record?.pendingIntentId ? await db.find(billingIntents, { id: record.pendingIntentId, workspaceId }) : [];
+    if (!intent || !(intent.upgradeFrom || (intent.expectedStart && intent.replacesSubscriptionId))) throw new BillingError("No plan change is pending.", 409);
+    if (intent.paypalSubscriptionId) {
+      requireBilling();
+      const remote = await subscription(intent.paypalSubscriptionId);
+      checkBinding(intent, remote);
+      if (remote.status !== "APPROVAL_PENDING") throw new BillingError("PayPal already approved this plan change; it completes automatically.", 409);
+    }
+    await db.transaction(async tx => {
+      await tx.find(billingSubscriptions, { workspaceId }, { lock: true });
+      await tx.update(billingIntents, { id: intent.id }, { state: "abandoned", approvalUrl: null, updatedAt: new Date() });
+      await tx.update(billingSubscriptions, { workspaceId }, { pendingIntentId: null, pendingPlanSlug: null, pendingInterval: null, pendingEffectiveAt: null, updatedAt: new Date() });
+    });
+    return { message: "Pending plan change withdrawn. Your current plan continues unchanged." };
+  });
+}
+/** After an upgrade is paid: stops the former subscription and refunds the unused part of its last payment. Retried until done. */
+async function settleUpgrade(intentId: number, deadline?: number) {
+  const [intent] = await db.find(billingIntents, { id: intentId });
+  const refund = intent?.upgradeRefund;
+  if (!refund || refund.state !== "due") return;
+  try {
+    await stopRenewal(refund.paypalSubscriptionId, deadline);
+    let refundId: string | null = null;
+    if (refund.cents > 0) {
+      const result = await paypalRequest<{ id?: unknown } | undefined>(`/v1/payments/sale/${providerId(refund.paypalTransactionId)}/refund`, {
+        method: "POST", requestId: refund.requestKey, deadline,
+        body: { amount: { total: (refund.cents / 100).toFixed(2), currency: "USD" }, description: "Unused part of the previous plan after an upgrade." },
+      });
+      refundId = typeof result?.id === "string" ? result.id : null;
+    }
+    await db.update(billingIntents, { id: intentId }, { upgradeRefund: { ...refund, state: refund.cents > 0 ? "refunded" : "none", refundId }, updatedAt: new Date() });
+  } catch (error) {
+    console.error("Upgrade settlement is pending", { intentId, reason: error instanceof Error ? error.message : "unknown" });
+  }
 }
 export async function createBillingPortal(workspaceId: number) {
   const [record] = await db.find(billingSubscriptions, { workspaceId });
@@ -315,6 +411,8 @@ export async function invalidatePayment(paymentKey: string, reason: string) {
     await revokeCreditPackPayment(paymentKey, reason);
     return;
   }
+  // The prorated refund issued by an upgrade: access and credits already moved to the upgrade payment.
+  if (payment.supersededBy) return;
   await db.transaction(async tx => {
     const [record] = await tx.find(billingSubscriptions, { workspaceId: payment.workspaceId }, { lock: true });
     await tx.update(billingPayments, { paymentKey }, { invalidatedAt: new Date(), invalidationReason: reason });
@@ -350,6 +448,15 @@ export async function reconcilePayPalSubscription(id: string, deadline?: number,
     if (intent.state === "abandoned") {
       if (remote.status !== "APPROVAL_PENDING") await stopRenewal(remote.id, deadline);
       return false;
+    }
+    if (intent.expectedStart && intent.replacesSubscriptionId && ["APPROVED", "ACTIVE"].includes(remote.status)) {
+      // An approved downgrade: the current plan stops renewing and stays paid until the new subscription starts.
+      const [current] = await db.find(billingSubscriptions, { workspaceId: intent.workspaceId });
+      if (current?.paypalSubscriptionId === intent.replacesSubscriptionId && !canceled.has(current.status)) {
+        const stopped = await stopRenewal(intent.replacesSubscriptionId, deadline);
+        await db.update(billingSubscriptions, { workspaceId: intent.workspaceId, paypalSubscriptionId: intent.replacesSubscriptionId },
+          { status: stopped.status, cancelAtPeriodEnd: true, canceledAt: new Date(), updatedAt: new Date() });
+      }
     }
     const revision = remote.plan_id === intent.pendingRevision?.paypalPlanId ? intent.pendingRevision : null;
     const definition = revision?.definition || intent.planSnapshot;
@@ -401,12 +508,12 @@ export async function reconcilePayPalSubscription(id: string, deadline?: number,
           verifiedAt: new Date(), invalidatedAt: null, invalidationReason: null });
       }
     }
-    return db.transaction(async tx => {
+    const activated = await db.transaction(async tx => {
       const [record] = await tx.find(billingSubscriptions, { workspaceId: intent.workspaceId }, { lock: true });
       if (!record || record.environment !== intent.environment) throw new BillingError("Workspace PayPal environment does not match.", 409);
       if (record.paypalSubscriptionId && record.paypalSubscriptionId !== remote.id &&
         (!Number.isFinite(new Date(remote.start_time).getTime()) ||
-          (record.paidThrough && new Date(remote.start_time) < record.paidThrough && !intent.replacementPaymentKey))) throw new BillingError("Replacement cannot overlap a paid subscription.", 409);
+          (record.paidThrough && new Date(remote.start_time) < record.paidThrough && !intent.replacementPaymentKey && !intent.upgradeFrom))) throw new BillingError("Replacement cannot overlap a paid subscription.", 409);
       if (!record.paypalSubscriptionId || record.paypalSubscriptionId === remote.id) {
         await tx.update(billingSubscriptions, { workspaceId: intent.workspaceId }, { paypalSubscriptionId: remote.id,
           paypalPayerId: remote.subscriber?.payer_id || null, status: remote.status, cancelAtPeriodEnd: canceled.has(remote.status), updatedAt: new Date() });
@@ -447,6 +554,19 @@ export async function reconcilePayPalSubscription(id: string, deadline?: number,
         await tx.update(billingSubscriptions, { workspaceId: intent.workspaceId }, { allowancePeriod: null });
         await tx.update(billingIntents, { workspaceId: intent.workspaceId, paypalSubscriptionId: old.paypalSubscriptionId }, { state: "replaced", updatedAt: now });
       }
+      if (intent.upgradeFrom && record.paypalSubscriptionId !== remote.id) {
+        const [newReversal] = await tx.find(billingReversals, { paymentKey: saved.paymentKey });
+        if (saved.invalidatedAt || newReversal) return false;
+        if (record.paypalSubscriptionId !== intent.upgradeFrom.paypalSubscriptionId) throw new BillingError("Upgrade payment requires reconciliation before activation.", 409);
+        const [old] = record.latestPaymentId ? await tx.find(billingPayments, { paymentKey: record.latestPaymentId, workspaceId: intent.workspaceId, environment: intent.environment }) : [];
+        const [oldReversal] = old ? await tx.find(billingReversals, { paymentKey: old.paymentKey }) : [];
+        const refundable = !!old && !old.invalidatedAt && !oldReversal && old.paypalSubscriptionId === record.paypalSubscriptionId && old.currency === "USD";
+        const cents = refundable ? unusedPeriodCents(old.amountPaid, old.periodStart, old.periodEnd, saved.paymentTime) : 0;
+        if (refundable) await tx.update(billingPayments, { paymentKey: old.paymentKey }, { supersededBy: saved.paymentKey });
+        await tx.update(billingIntents, { workspaceId: intent.workspaceId, paypalSubscriptionId: record.paypalSubscriptionId }, { state: "replaced", updatedAt: now });
+        await tx.update(billingIntents, { id: intent.id }, { upgradeRefund: { paymentKey: old?.paymentKey ?? "", paypalTransactionId: old?.paypalTransactionId ?? "",
+          paypalSubscriptionId: record.paypalSubscriptionId, cents, requestKey: crypto.randomUUID(), state: "due", refundId: null }, updatedAt: now });
+      }
       const granted = await applyPaidPeriod(tx, saved, now);
       if (!saved.invalidatedAt && !(await tx.find(billingReversals, { paymentKey: saved.paymentKey })).length) {
         if (revision) await tx.update(billingIntents, { id: intent.id }, { planVersionId: revision.versionId, planSnapshot: revision.definition,
@@ -459,6 +579,8 @@ export async function reconcilePayPalSubscription(id: string, deadline?: number,
       }
       return granted;
     });
+    if (intent.upgradeFrom) await settleUpgrade(intent.id, deadline);
+    return activated;
   }, lockDeadline);
 }
 export async function refreshSubscriptionAllowances(options: { now?: Date; limit?: number; deadline?: number; reconcile?: boolean } = {}) {

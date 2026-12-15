@@ -27,12 +27,12 @@ registerHooks({
 const { db } = await import("../src/db/index.ts");
 const { billingSubscriptions, billingIntents, billingPayments, billingGrants, billingEvents, billingReversals, billingCreditLots } = await import("../src/db/billing-schema.ts");
 const { workspaces } = await import("../src/db/schema.ts");
-const { allowanceWindow, billingAnniversary, paidTransactionWindow, replacementCreditAmount } = await import("../src/lib/billing-policy.ts");
+const { allowanceWindow, billingAnniversary, paidTransactionWindow, replacementCreditAmount, unusedPeriodCents } = await import("../src/lib/billing-policy.ts");
 const { getWorkspaceEntitlements } = await import("../src/lib/entitlements.ts");
 const { getBillingReadiness, validateBillingConfig, verifyPayPalWebhook, verifyPayPalPlan, moneyCents, trustedPayPalUrl, createPayPalPlan, renamePayPalPlan, paypalRequest, checkPayPalCatalogConnection } = await import("../src/lib/paypal.ts");
 const { listPayPalCatalog, readPayPalCatalogPlan } = await import("../src/lib/paypal-catalog.ts");
 const { withWorkerDeadline } = await import("../src/lib/worker-network.ts");
-const { createBillingCheckout, changeBillingSubscription, confirmBillingCheckout, reconcilePayPalSubscription, refreshSubscriptionAllowances, processBillingEvent, invalidatePayPalPayment, getPaidSubscriptionMrr } = await import("../src/lib/subscriptions.ts");
+const { createBillingCheckout, changeBillingSubscription, confirmBillingCheckout, reconcilePayPalSubscription, refreshSubscriptionAllowances, processBillingEvent, invalidatePayPalPayment, getPaidSubscriptionMrr, quotePlanChange, withdrawPlanChange, UPGRADE_APPROVAL, DOWNGRADE_APPROVAL } = await import("../src/lib/subscriptions.ts");
 const checkoutRoute = await import("../src/app/api/billing/checkout/route.ts");
 const billingRoute = await import("../src/app/api/billing/route.ts");
 const webhookRoute = await import("../src/app/api/billing/webhook/route.ts");
@@ -176,6 +176,15 @@ test("monthly and annual anniversaries retain their anchor and stop at the paid 
   assert.equal(allowanceWindow(start, end, end), null);
   assert.equal(paidTransactionWindow(start, new Date("2024-03-05"), "month").start.toISOString(), "2024-02-29T12:15:00.000Z");
   assert.equal(paidTransactionWindow(start, new Date("2024-01-01"), "month"), null);
+});
+test("an upgrade refunds the unused part of a paid period, rounded down", () => {
+  const start = new Date("2026-01-01T00:00:00Z"), end = new Date("2026-01-31T00:00:00Z");
+  assert.equal(unusedPeriodCents(1900, start, end, start), 1900);
+  assert.equal(unusedPeriodCents(1900, start, end, new Date("2026-01-16T00:00:00Z")), 950);
+  assert.equal(unusedPeriodCents(1900, start, end, new Date("2026-01-11T00:00:00Z")), 1266);
+  assert.equal(unusedPeriodCents(1900, start, end, end), 0);
+  assert.equal(unusedPeriodCents(1900, start, end, new Date(start.getTime() - 1)), 1900);
+  assert.throws(() => unusedPeriodCents(-1, start, end, start), /reconciliation/);
 });
 test("replacement compensation prorates verified cents over the paid period and rounds up", () => {
   const start = new Date("2026-01-01T00:00:00Z");
@@ -903,13 +912,135 @@ test("same-product changes preserve old entitlements until the next matching set
   next.definition.monthlyPrice = 999;
   assert.equal(await getPaidSubscriptionMrr(), 49);
 });
-test("different-product revision is rejected without replacing or cancelling the paid subscription", async t => {
-  const { state, paid, calls } = fixture(t);
+/** Serves the former subscription separately from the fixture's single new one, and answers refunds. */
+function twoSubscriptions(state, oldId = "I-SUB001") {
+  const old = structuredClone(state.remote), oldTransactions = structuredClone(state.transactions);
+  const base = globalThis.fetch, refunds = [], cancels = [];
+  const control = { old, refunds, cancels, failRefunds: 0 };
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === `/v1/billing/subscriptions/${oldId}/cancel`) { cancels.push(oldId); old.status = "CANCELLED"; return new Response(null, { status: 204 }); }
+    if (path === `/v1/billing/subscriptions/${oldId}/transactions`) return Response.json({ transactions: oldTransactions });
+    if (path === `/v1/billing/subscriptions/${oldId}`) return Response.json(old);
+    if (path.startsWith("/v1/payments/sale/")) {
+      refunds.push({ path, requestId: options.headers?.["PayPal-Request-Id"], body: JSON.parse(options.body) });
+      if (control.failRefunds > 0) { control.failRefunds--; return Response.json({ name: "INTERNAL_SERVICE_ERROR" }, { status: 500 }); }
+      return Response.json({ id: "REFUND001", state: "completed" });
+    }
+    return base(url, options);
+  };
+  return control;
+}
+test("an upgrade starts once paid, then cancels the former plan and refunds its unused part once", async t => {
+  const { rows, state, paid, calls } = fixture(t);
   await paid();
-  globalThis.__paypalCatalog.set("agency:month", { versionId: 9, definition: getPlanDefinition("agency"), paypalPlanId: "P-OTHER", paypalProductId: "PROD-BBBBBBBBBBBBBBBBB" });
-  await assert.rejects(changeBillingSubscription(7, "agency", "month", 9), /between products/);
-  assert.equal(state.remote.status, "ACTIVE");
-  assert.equal(calls.some(item => item.path.endsWith("/revise") || item.path.endsWith("/cancel")), false);
+  assert.equal(rows(workspaces)[0].aiCreditsBalance, 500);
+  const paypal = twoSubscriptions(state);
+  const agency = getPlanDefinition("agency");
+  globalThis.__paypalCatalog.set("agency:month", { versionId: 9, definition: agency, paypalPlanId: "P-AGENCY", paypalProductId: "PROD-BBBBBBBBBBBBBBBBB" });
+  const quote = await quotePlanChange(7, "agency", "month", 9);
+  assert.equal(quote.kind, "upgrade");
+  assert.equal(quote.chargeCents, 9900);
+  assert.ok(quote.refundCents > 1890 && quote.refundCents <= 1900);
+  assert.equal(quote.netCents, 9900 - quote.refundCents);
+  assert.equal(quote.monthlyCredits, agency.includedMonthlyCredits);
+
+  state.nextSubscriptionId = "I-NEW001";
+  state.nextStart = new Date();
+  const result = await changeBillingSubscription(7, "agency", "month", 9);
+  assert.ok(result.url);
+  assert.equal(result.message, UPGRADE_APPROVAL);
+  assert.equal(paypal.old.status, "ACTIVE", "the current plan keeps renewing until the upgrade is paid");
+  assert.equal(calls.some(call => call.path.endsWith("/revise")), false);
+  assert.equal(rows(billingSubscriptions)[0].pendingPlanSlug, "agency");
+  assert.equal(rows(billingIntents)[1].upgradeFrom.paymentKey, "sandbox:SALE001");
+  // Clicking the plan again reuses the same approval.
+  assert.equal((await changeBillingSubscription(7, "agency", "month", 9)).url, result.url);
+  assert.equal(rows(billingIntents).length, 2);
+  assert.equal(await reconcilePayPalSubscription("I-NEW001"), false);
+  assert.equal((await getWorkspaceEntitlements(7)).plan.slug, "starter_ai");
+
+  state.remote.status = "ACTIVE";
+  state.remote.billing_info = { last_payment: { amount: { currency_code: "USD", value: "99.00" }, time: state.nextStart.toISOString() },
+    next_billing_time: billingAnniversary(state.nextStart, 1, "month").toISOString() };
+  state.transactions = [{ id: "SALE_AGENCY", status: "COMPLETED", time: state.nextStart.toISOString(), amount_with_breakdown: { gross_amount: { currency_code: "USD", value: "99.00" } } }];
+  const refund = unusedPeriodCents(1900, state.start, state.end, state.nextStart);
+  paypal.failRefunds = 1;
+  await reconcilePayPalSubscription("I-NEW001");
+  assert.equal((await getWorkspaceEntitlements(7)).plan.slug, "agency");
+  assert.equal(rows(billingSubscriptions)[0].paypalSubscriptionId, "I-NEW001");
+  assert.equal(rows(billingSubscriptions)[0].pendingPlanSlug, null);
+  assert.equal(rows(workspaces)[0].aiCreditsBalance, agency.includedMonthlyCredits, "the new allowance replaces the former one");
+  assert.equal(paypal.old.status, "CANCELLED");
+  assert.equal(rows(billingIntents)[1].upgradeRefund.state, "due", "a failed refund is retried");
+  await reconcilePayPalSubscription("I-NEW001");
+  assert.equal(rows(billingIntents)[1].upgradeRefund.state, "refunded");
+  assert.equal(rows(billingIntents)[1].upgradeRefund.refundId, "REFUND001");
+  assert.equal(rows(billingIntents)[0].state, "replaced");
+  assert.equal(paypal.refunds.length, 2);
+  assert.equal(paypal.refunds[0].path, "/v1/payments/sale/SALE001/refund");
+  assert.equal(paypal.refunds[0].requestId, paypal.refunds[1].requestId, "a retried refund cannot be paid twice");
+  assert.deepEqual(paypal.refunds[1].body.amount, { total: (refund / 100).toFixed(2), currency: "USD" });
+  await reconcilePayPalSubscription("I-NEW001");
+  assert.equal(paypal.refunds.length, 2);
+  assert.equal(paypal.cancels.length, 1);
+  // PayPal reports our own partial refund of the former payment; it does not touch the upgrade.
+  await invalidatePayPalPayment("SALE001", "refund_or_reversal");
+  assert.equal((await getWorkspaceEntitlements(7)).plan.slug, "agency");
+  assert.equal(rows(workspaces)[0].aiCreditsBalance, agency.includedMonthlyCredits);
+  assert.equal(await reconcilePayPalSubscription("I-SUB001"), false);
+  await refreshSubscriptionAllowances({ reconcile: false });
+  assert.equal((await getWorkspaceEntitlements(7)).plan.slug, "agency");
+});
+test("an unpaid upgrade can be withdrawn and leaves the current subscription untouched", async t => {
+  const { rows, state, paid } = fixture(t);
+  await paid();
+  const paypal = twoSubscriptions(state);
+  globalThis.__paypalCatalog.set("agency:month", { versionId: 9, definition: getPlanDefinition("agency"), paypalPlanId: "P-AGENCY", paypalProductId: "PROD-BBBBBBBBBBBBBBBBB" });
+  state.nextSubscriptionId = "I-NEW001";
+  state.nextStart = new Date();
+  await changeBillingSubscription(7, "agency", "month", 9);
+  const response = await billingRoute.POST(new Request("https://app.example.test/api/billing", { method: "POST", body: JSON.stringify({ action: "withdraw_change" }) }));
+  assert.equal(response.status, 200);
+  assert.equal(rows(billingSubscriptions)[0].pendingPlanSlug, null);
+  assert.equal(rows(billingIntents)[1].state, "abandoned");
+  assert.equal(paypal.old.status, "ACTIVE");
+  await assert.rejects(withdrawPlanChange(7), /No plan change is pending/);
+  assert.equal((await getWorkspaceEntitlements(7)).plan.slug, "starter_ai");
+});
+test("a downgrade is approved now, stops the current renewal and starts when the paid period ends", async t => {
+  const { rows, state, paid } = fixture(t);
+  await paid();
+  const paypal = twoSubscriptions(state);
+  const lower = getPlanDefinition("starter_byok");
+  globalThis.__paypalCatalog.set("starter_byok:month", { versionId: 10, definition: lower, paypalPlanId: "P-LOWER", paypalProductId: "PROD-CCCCCCCCCCCCCCCCC" });
+  const quote = await (await billingRoute.POST(new Request("https://app.example.test/api/billing", { method: "POST",
+    body: JSON.stringify({ action: "quote_change", planSlug: "starter_byok", billingCycle: "monthly", catalogVersionId: 10 }) }))).json();
+  assert.equal(quote.kind, "downgrade");
+  assert.equal(quote.paidThrough, state.end.toISOString());
+  assert.equal(quote.refundCents, undefined);
+  state.nextSubscriptionId = "I-NEW002";
+  state.nextStart = state.end;
+  const result = await changeBillingSubscription(7, "starter_byok", "month", 10);
+  assert.equal(result.message, DOWNGRADE_APPROVAL);
+  assert.equal(rows(billingIntents)[1].expectedStart.getTime(), state.end.getTime());
+  assert.equal(rows(billingSubscriptions)[0].pendingEffectiveAt.getTime(), state.end.getTime());
+  assert.equal(paypal.old.status, "ACTIVE");
+  state.remote.status = "ACTIVE";
+  await reconcilePayPalSubscription("I-NEW002");
+  assert.equal(paypal.old.status, "CANCELLED");
+  assert.equal(rows(billingSubscriptions)[0].status, "CANCELLED");
+  assert.equal((await getWorkspaceEntitlements(7)).plan.slug, "starter_ai", "the paid period is kept");
+  await assert.rejects(withdrawPlanChange(7), /already approved/);
+  t.mock.timers.enable({ apis: ["Date"], now: state.end.getTime() + 1000 });
+  state.remote.billing_info = { last_payment: { amount: { currency_code: "USD", value: lower.monthlyPrice.toFixed(2) }, time: state.end.toISOString() },
+    next_billing_time: billingAnniversary(state.end, 1, "month").toISOString() };
+  state.transactions = [{ id: "SALE_LOWER", status: "COMPLETED", time: state.end.toISOString(), amount_with_breakdown: { gross_amount: { currency_code: "USD", value: lower.monthlyPrice.toFixed(2) } } }];
+  await reconcilePayPalSubscription("I-NEW002");
+  assert.equal((await getWorkspaceEntitlements(7)).plan.slug, "starter_byok");
+  assert.equal(rows(billingSubscriptions)[0].paypalSubscriptionId, "I-NEW002");
+  assert.equal(rows(billingSubscriptions)[0].pendingPlanSlug, null);
+  assert.equal(paypal.refunds.length, 0);
 });
 for (const status of ["ACTIVE", "CANCELLED"]) {
   test(`refresh remains idempotent for a settled ${status} subscription after its pending checkout clears`, async t => {

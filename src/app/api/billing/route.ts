@@ -5,7 +5,7 @@ import { getAuthContext } from "@/lib/auth";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
 import { getWorkspaceEntitlements } from "@/lib/entitlements";
 import { BillingBusyError, BillingError } from "@/lib/paypal";
-import { changeBillingSubscription, confirmBillingCheckout } from "@/lib/subscriptions";
+import { changeBillingSubscription, confirmBillingCheckout, quotePlanChange, withdrawPlanChange } from "@/lib/subscriptions";
 import { getActivePaymentProvider } from "@/lib/payments/settings";
 import { requestManualPayment, withdrawManualRequests } from "@/lib/payments/manual";
 
@@ -16,12 +16,20 @@ export async function POST(req: Request) {
     if (!ctx?.workspace) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     if (!["owner", "admin"].includes(ctx.memberRole)) return NextResponse.json({ error: "Only workspace owners and admins can manage billing and AI keys." }, { status: 403 });
     const body = await req.json();
-    action = ["refresh_subscription", "change_plan", "save_ai_config", "revoke_byok", "topup_credits"].includes(body?.action) ? body.action : "invalid";
+    action = ["refresh_subscription", "change_plan", "quote_change", "withdraw_change", "save_ai_config", "revoke_byok", "topup_credits"].includes(body?.action) ? body.action : "invalid";
     const workspaceId = ctx.workspace.id;
     if (body.action === "topup_credits") return NextResponse.json({ error: "Credit top-ups are disabled pending pricing." }, { status: 501 });
     if (body.action === "refresh_subscription") {
       if (ctx.memberRole !== "owner") return NextResponse.json({ error: "Only the workspace owner can reconcile PayPal." }, { status: 403 });
       return NextResponse.json({ ok: true, ...await confirmBillingCheckout(workspaceId) });
+    }
+    if (body.action === "quote_change" || body.action === "withdraw_change") {
+      if (ctx.memberRole !== "owner") return NextResponse.json({ error: "Only the workspace owner can change subscriptions." }, { status: 403 });
+      if (body.action === "withdraw_change") return NextResponse.json({ ok: true, ...await withdrawPlanChange(workspaceId) });
+      if (typeof body.planSlug !== "string" || body.planSlug === "free" || !["monthly", "annual"].includes(body.billingCycle) || !Number.isSafeInteger(body.catalogVersionId)) {
+        return NextResponse.json({ error: "Choose a catalog plan and billing cycle." }, { status: 400 });
+      }
+      return NextResponse.json({ ok: true, ...await quotePlanChange(workspaceId, body.planSlug, body.billingCycle === "annual" ? "year" : "month", body.catalogVersionId) });
     }
     if (body.action === "change_plan") {
       if (ctx.memberRole !== "owner") return NextResponse.json({ error: "Only the workspace owner can change subscriptions." }, { status: 403 });

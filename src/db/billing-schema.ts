@@ -23,6 +23,10 @@ export interface BillingIntent {
   paypalSubscriptionId: string | null; approvalUrl: string | null;
   replacesSubscriptionId: string | null; expectedStart: Date | null;
   replacementPaymentKey?: string;
+  /** An upgrade from a paid subscription: the payment whose unused part is refunded once this purchase is paid. */
+  upgradeFrom?: { paypalSubscriptionId: string; paymentKey: string } | null;
+  /** Set when an upgrade activates; the refund and the stop of the former subscription are retried until done. */
+  upgradeRefund?: { paymentKey: string; paypalTransactionId: string; paypalSubscriptionId: string; cents: number; requestKey: string; state: "due" | "refunded" | "none"; refundId: string | null } | null;
   billingAnchor: Date | null;
   pendingRevision: {
     versionId: number; definition: PlanDefinition; paypalPlanId: string; paypalProductId: string;
@@ -37,6 +41,8 @@ export interface BillingPayment {
   planSlug: string; planSnapshot: PlanDefinition; interval: BillingInterval; currency: string;
   periodStart: Date; periodEnd: Date; paymentTime: Date; amountPaid: number; verifiedAt: Date;
   invalidatedAt: Date | null; invalidationReason: string | null;
+  /** The upgrade payment that replaced this one; its prorated refund must not revoke anything. */
+  supersededBy?: string | null;
 }
 export interface BillingGrant {
   id: number; grantKey: string; workspaceId: number; paymentKey: string;

@@ -436,7 +436,7 @@
   "billing.verifiedTerms": "Las nuevas condiciones requieren un pago verificado.",
   "billing.paymentPolicy": "Sin períodos de prueba. El acceso pagado se activa tras verificar el pago. Los créditos incluidos se renuevan cada mes de aniversario pagado; los créditos conservados y compensatorios de un cambio de plan cancelado no vencen. Al vencer, vuelves a Gratis BYOK sin perder los datos. Los paquetes de créditos extra no caducan y se conservan en renovaciones y cambios de plan.",
   "billing.refundPolicy": "Los reembolsos, reversiones o disputas resueltas a favor del comprador invalidan el período afectado y los créditos compensatorios sin usar, sin borrar datos. Una disputa pendiente no revoca el acceso.",
-  "billing.revisionPolicy": "Los cambios del mismo producto en una suscripción activa se aplican en la próxima renovación pagada verificada. Una suscripción cancelada con acceso pagado puede sustituirse mediante una nueva compra confirmada; el tiempo restante se convierte en créditos de IA sin vencimiento.",
+  "billing.revisionPolicy": "Al subir a un plan superior, este empieza en cuanto se verifica su pago y se te reembolsa en PayPal la parte no usada de tu plan actual. Al bajar de plan, el nuevo empieza cuando termina el periodo pagado actual, sin reembolso. Los cambios de ciclo de facturación del mismo plan se aplican en la próxima renovación pagada verificada.",
   "billing.billingUnavailable": "Facturación no disponible.",
   "billing.configurationRequired": "Se requiere configuración del operador: {fields}.",
   "billing.disabled": "El operador ha desactivado la facturación.",
@@ -2767,5 +2767,16 @@
   "customer.agent.planningNeedsPlan": "La planificación semanal con IA y el agente de marketing están incluidos en los planes Pro y Agency. Con tu plan puedes seguir creando posts en AI Content Studio.",
   "customer.agent.seePlans": "Ver planes",
   "brandIntel.page.name": "Nombre de la marca",
-  "brandIntel.page.nameHelp": "Se usa en tus publicaciones, vistas previas, videos y en toda la app."
+  "brandIntel.page.nameHelp": "Se usa en tus publicaciones, vistas previas, videos y en toda la app.",
+  "billing.upgradeTitle": "Subir a {plan}",
+  "billing.downgradeTitle": "Cambiar a {plan}",
+  "billing.upgradeQuote": "{plan} empieza en cuanto PayPal verifique su primer pago de {charge} ({cycle}). Entonces se cancela tu suscripción {current} y se te reembolsa en PayPal la parte no usada de su último pago: {refund}. Coste neto hoy: {net}. Los créditos de IA incluidos pasan a {credits} al mes; los paquetes de créditos comprados se conservan. ¿Continuar?",
+  "billing.downgradeQuote": "Conservas {current} hasta el {date}. Después empieza {plan} a {charge} ({cycle}). PayPal te pedirá aprobar ahora la nueva suscripción y, al aprobarla, tu suscripción {current} deja de renovarse. El periodo actual no se reembolsa. ¿Continuar?",
+  "billing.pendingPlanChange": "Aprueba este cambio de plan en PayPal para completarlo, o retíralo para conservar tu plan actual.",
+  "billing.withdrawChange": "Retirar cambio",
+  "billing.upgradeApproval": "Aprueba el nuevo plan en PayPal. Empieza cuando se verifique su primer pago; entonces se te reembolsa en PayPal la parte no usada de tu plan actual.",
+  "billing.downgradeApproval": "Aprueba el nuevo plan en PayPal. Empieza cuando termine tu periodo pagado actual; tu plan actual deja de renovarse al aprobarlo.",
+  "billing.changeWithdrawn": "Cambio de plan pendiente retirado. Tu plan actual sigue sin cambios.",
+  "billing.changeAlreadyApproved": "PayPal ya aprobó este cambio de plan; se completará automáticamente.",
+  "billing.noPlanChange": "No hay ningún cambio de plan pendiente."
 }

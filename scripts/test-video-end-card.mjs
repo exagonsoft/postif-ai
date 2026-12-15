@@ -94,6 +94,12 @@ test("captions follow the voice: short lines, sentence breaks, timed by length",
   assert.equal(fitNarration("One two three. Four five six seven eight", 5), "One two three.");
   assert.equal(fitNarration("One two three four five six seven", 4), "One two three four.");
   assert.equal(fitNarration("Short one.", 11), "Short one.");
+  // The staging clip ended its voice-over on "con.": a cut never stops on a preposition, article or conjunction.
+  assert.equal(fitNarration("Convierte una sola idea en una semana de publicaciones personalizadas con la voz de tu marca.", 11),
+    "Convierte una sola idea en una semana de publicaciones personalizadas.");
+  assert.equal(fitNarration("Plan a whole week of posts for every network with the voice of your brand", 10), "Plan a whole week of posts for every network.");
+  assert.equal(fitNarration("Crea, programa y mide cada publicación de tu marca en minutos", 8), "Crea, programa y mide cada publicación.");
+  assert.equal(fitNarration("Organiza, programa y publica todo tu contenido en un solo lugar", 6), "Organiza, programa y publica todo.");
 });
 
 test("a clip gets its hook, captions and voice-over in one pass, with and without the closing card", async () => {

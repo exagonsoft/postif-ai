@@ -57,13 +57,26 @@ function spoken(value: unknown, max: number) {
     .replace(/["“”«»]/g, "")
     .replace(/\s+/g, " ").trim().slice(0, max);
 }
-/** Keeps a voice-over within the words that fit the clip, ending on a whole sentence when one fits. */
+// Words a cut sentence must not end on (articles, prepositions, conjunctions, possessives) in the request languages.
+const DANGLING = new Set(("a an the and or but nor of to in on at for with by from as into than that this these those your our their its my " +
+  "al de del el la lo los las un una unos unas y e o u ni en con sin por para que su sus tu tus mi mis nuestro nuestra nuestros nuestras sobre entre como muy más " +
+  "o os da do das dos em no na nos nas num numa um uma com pelo pela pelos pelas seu sua seus suas " +
+  "der die das den dem des ein eine einen einem einer und oder aber mit für von zu zum zur im ins auf an am bei aus nach über unter dein deine unser unsere ihr ihre").split(" "));
+/**
+ * Keeps a voice-over within the words that fit the clip. It ends on a whole sentence when one fits, otherwise on the
+ * last clause (a comma or colon), otherwise on the last word that can close a phrase, so it never stops on "with".
+ */
 export function fitNarration(text: string, maxWords: number) {
   const words = text.split(" ").filter(Boolean);
   if (words.length <= maxWords) return text;
   const cut = words.slice(0, maxWords).join(" ");
   const sentence = cut.match(/^.*[.!?](?=\s|$)/)?.[0];
-  return sentence && sentence.split(" ").length >= maxWords / 2 ? sentence : `${cut.replace(/[,;:]$/, "")}.`;
+  if (sentence && sentence.split(" ").length >= maxWords / 2) return sentence;
+  const clause = cut.match(/^.*[,;:](?=\s)/)?.[0];
+  const kept = (clause && clause.split(" ").length >= maxWords / 2 ? clause.slice(0, -1) : cut).split(" ");
+  const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  while (kept.length > 3 && (DANGLING.has(bare(kept.at(-1)!)) || !bare(kept.at(-1)!))) kept.pop();
+  return `${kept.join(" ").replace(/[,;:¿¡]+$/, "")}.`;
 }
 export type VideoDirection = z.infer<typeof direction>;
 

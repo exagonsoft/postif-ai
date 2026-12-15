@@ -67,6 +67,8 @@ const searches = [];
 const SEARCH_FACTS = "Pinity is a web app that saves and organizes browser tabs and links into visual boards.";
 const animateBodies = [];
 let lastImageBody = null;
+// OpenAI busy for this many image submissions (HTTP 503), then accepting them.
+let busyImageSubmissions = 0;
 const KEYFRAME = "Medium close-up photograph of a young woman in a cyan sweater at a sunlit wooden desk, smiling at a laptop, violet notebook beside her.";
 const MOTION = "Slow push-in while she leans back and smiles, sunlight shifting softly across the desk.";
 const DIRECTED = "Slow dolly forward: a quiet green valley at dawn. Soft white clouds drift across the hills while light spreads over the grass. Warm golden light, calm mood, cinematic natural style.";
@@ -90,6 +92,7 @@ globalThis.fetch = async (input, options) => {
     lastImageBody = body;
     assert.equal(body.background, true);
     assert.equal(body.store, true);
+    if (busyImageSubmissions > 0) { busyImageSubmissions--; return new Response(null, { status: 503 }); }
     return failImage ? new Response(null, { status: 500 }) : Response.json({ id: `resp_image${imageCalls}`, status: "queued" });
   }
   if (/^https:\/\/api\.openai\.com\/v1\/responses\/resp_image\d+$/.test(url)) return Response.json({ id: url.split("/").pop(), status: "completed", output: [{ type: "image_generation_call", result: imageOutput }] });
@@ -148,16 +151,38 @@ try {
   failDirection = false;
   failImage = true;
   const failed = await queueMedia(workspaceId, brandId, userId, { prompt: "A failing provider request", kind: "image", aspectRatio: "1:1" });
+  const callsBeforeFailure = imageCalls;
   await refreshPendingMedia();
+  // A 5xx before OpenAI gives a response ID is retried on later passes, with the credits still reserved.
+  result = (await ((args)=>db.find(schema.mediaAssets,{id:args[0]},{}).then(rows=>({rows})))([failed.id])).rows[0];
+  assert.equal(result.generationStatus, "queued");
+  assert.equal(result.submitRetries, 1);
+  assert.match(result.generationError, /retried automatically/);
+  await pollGeneration(failed.id);
+  await pollGeneration(failed.id);
   result = (await ((args)=>db.find(schema.mediaAssets,{id:args[0]},{}).then(rows=>({rows})))([failed.id])).rows[0]; assert.equal(result.generationStatus, "failed");
+  assert.equal(imageCalls - callsBeforeFailure, 3, "Three attempts in all, then the credits are returned");
   const balance = (await ((args)=>db.find(schema.workspaces,{id:args[0]},{}).then(rows=>rows.map(row=>({balance:row.aiCreditsBalance}))).then(rows=>({rows})))([workspaceId])).rows[0].balance;
   assert.equal(balance, 840, "Only successful image/video generations consume reserved credits; directing the video is included");
   const interrupted = await queueMedia(workspaceId, brandId, userId, { prompt: "Interrupted submission", kind: "image", aspectRatio: "1:1" });
   await ((args)=>db.update(schema.mediaAssets,{id:args[0]},{generationStatus:"processing",generationStartedAt:new Date(Date.now()-1200000)}).then(rows=>({rows})))([interrupted.id]);
   await refreshPendingMedia();
-  assert.equal(imageCalls, 2, "Interrupted paid generation must not be resubmitted");
+  assert.equal(imageCalls, 4, "Interrupted paid generation must not be resubmitted");
   assert.equal((await ((args)=>db.find(schema.workspaces,{id:args[0]},{}).then(rows=>rows.map(row=>({balance:row.aiCreditsBalance}))).then(rows=>({rows})))([workspaceId])).rows[0].balance, 840);
   failImage = false;
+  // OpenAI briefly busy: the second attempt succeeds and the customer is charged once.
+  busyImageSubmissions = 1;
+  const recovered = await queueMedia(workspaceId, brandId, userId, { prompt: "An image while OpenAI is busy", kind: "image", aspectRatio: "1:1" });
+  await refreshPendingMedia();
+  assert.equal((await db.find(schema.mediaAssets, { id: recovered.id }))[0].generationStatus, "queued");
+  await pollGeneration(recovered.id);
+  await pollGeneration(recovered.id);
+  const recoveredAsset = (await db.find(schema.mediaAssets, { id: recovered.id }))[0];
+  assert.equal(recoveredAsset.generationStatus, "ready");
+  assert.equal(recoveredAsset.submitRetries, 1);
+  stored.push(recoveredAsset.storageKey);
+  assert.equal((await db.find(schema.workspaces, { id: workspaceId }))[0].aiCreditsBalance, 800, "A recovered image is charged once");
+  await db.update(schema.workspaces, { id: workspaceId }, { aiCreditsBalance: 840 });
   const context = { workspaceId, brandId, userId, email: "test@example.test", role: "owner" };
   const scheduledAt = nextScheduleSlot(new Date(Date.now() + 86400000), "UTC").toISOString();
   await ((args)=>db.update(schema.brands,{id:args[0]},{name:"Green Garden",description:"Sustainable gardening",productsServices:"Indoor herb kits",targetAudience:"Apartment gardeners",colorPrimary:"#228833",colorAccent:"#FFEEDD"}).then(rows=>({rows})))([brandId]);
@@ -221,7 +246,8 @@ try {
   assert.equal((await db.find(schema.publishingJobs, { postId: tiktokDraft.id })).length, 0);
   failImage = true;
   const failedPost = await savePost(context, { ...automaticInput, title: "Failed scheduled media" });
-  await refreshPendingMedia(); await reconcileAutomaticPostMedia();
+  // Three refused submissions (the first and two automatic retries) before the post's media fails.
+  await refreshPendingMedia(); await pollGeneration(failedPost.automaticMediaId); await pollGeneration(failedPost.automaticMediaId); await reconcileAutomaticPostMedia();
   assert.equal((await ((args)=>db.find(schema.posts,{id:args[0]},{}).then(rows=>({rows})))([failedPost.id])).rows[0].status, "media_failed");
   failImage = false;
   const retried = await savePost(context, { retryMedia: true }, failedPost.id);

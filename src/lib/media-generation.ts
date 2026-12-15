@@ -50,6 +50,10 @@ export function mediaCredits(kind: "image" | "video" | "gif", duration: 5 | 10 =
   return kind === "image" ? 40 : kind === "video" ? 120 * (duration / 5) : 120;
 }
 export const imageFirstVideo = (model: string) => model === "gen4_turbo";
+/** Extra attempts for an image whose submission OpenAI refused with 429/5xx or answered too slowly. */
+export const IMAGE_SUBMIT_RETRIES = 2;
+const transientSubmission = (error: unknown) => error instanceof Error &&
+  (["TimeoutError", "AbortError"].includes(error.name) || /image submission returned HTTP (429|5\d\d)\b/.test(error.message));
 function imageFirstReady() {
   return !!process.env.OPENAI_API_KEY && backgroundImageModelSupported(configuredImageModel());
 }
@@ -481,6 +485,17 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
         if (providerJobId && error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
           await db.update(mediaAssets, { id: asset.id, generationStatus: "processing" }, { generationError: "Generation output retrieval or conversion reached the request deadline. The same saved provider task will be retried; no new generation is submitted." });
           continue;
+        }
+        // OpenAI busy or degraded before it gave us a response ID: try again on a later pass instead of failing the
+        // customer's image at once. A timed-out submission may still have been accepted, so retries stay few.
+        if (!providerJobId && asset.assetType === "image" && transientSubmission(error) && (asset.submitRetries ?? 0) < IMAGE_SUBMIT_RETRIES) {
+          const [requeued] = await db.update(mediaAssets, { id: asset.id, generationStatus: "processing", providerJobId: null, submitRetries: asset.submitRetries ?? null }, {
+            generationStatus: "queued", submitRetries: (asset.submitRetries ?? 0) + 1,
+            generationError: "OpenAI is slow or unavailable right now; the image is retried automatically." });
+          if (requeued) {
+            await db.update(mediaReservations, { assetId: asset.id, status: "reserved" }, { nextCheckAt: new Date(Date.now() + 20000) });
+            continue;
+          }
         }
         const message = error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)
           ? "Provider submission timed out within the hosting budget. Credits returned; provider usage is uncertain. Verify the provider before retrying."

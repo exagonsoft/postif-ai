@@ -41,7 +41,7 @@ export async function submitBackgroundImage(params: {
       safety_identifier: createHash("sha256").update(`postif-workspace:${params.workspaceId}`).digest("hex"),
       metadata: { media_request: String(params.assetId) },
     }),
-    signal: deadlineSignal(params.deadline - 500, 6000),
+    signal: deadlineSignal(params.deadline - 500, 10000),
   });
   if (!response.ok) throw new Error(`OpenAI background image submission returned HTTP ${response.status}. Verify access to both configured models and background response storage.`);
   const data = await response.json() as BackgroundImageResponse;

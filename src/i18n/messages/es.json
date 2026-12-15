@@ -554,7 +554,7 @@
   "public.features.text07": "Planificación semanal de contenido asistida por IA",
   "public.features.text08": "Genera propuestas de planes semanales a partir del resumen y los objetivos de tu marca con tu proveedor de OpenAI configurado. Revisa las sugerencias antes de crear publicaciones.",
   "public.features.text09": "Los planes bajo demanda respetan las plataformas configuradas y los límites semanales de espacios",
-  "public.features.text10": "La planificación autónoma recurrente no está disponible",
+  "public.features.text10": "Planificación semanal con Autopilot en Pro y Agency, con cada borrador aprobado por ti",
   "public.features.text11": "Flujo de aprobación humana y acciones de publicación registradas",
   "public.features.text12": "Infraestructura de tareas duradera",
   "public.features.text13": "Calendario de contenido multivista y cola de publicación idempotente",
@@ -1559,7 +1559,7 @@
   "customer.text.237": "Estrategia de marca activa y límites de seguridad",
   "customer.text.238": "Directiva estratégica",
   "customer.text.239": "Máximo de publicaciones autónomas por semana",
-  "customer.text.24": "Genera un plan a partir del resumen de tu marca y luego crea y revisa publicaciones. La planificación autónoma recurrente no está disponible.",
+  "customer.text.24": "Genera un plan semanal a partir del perfil de tu marca y luego crea y revisa las publicaciones. En Pro y Agency, Autopilot planifica cada semana por ti; cada borrador sigue necesitando tu aprobación.",
   "customer.text.240": "Todos los borradores generados requieren aprobación, incluidos el contenido promocional y el de clientes",
   "customer.text.241": "Lista de canales autorizados",
   "customer.text.243": "Guardar límites y estrategia",
@@ -2791,5 +2791,8 @@
   "billing.confirmingReturn": "Confirmando con PayPal…",
   "billing.paypalCancelledTitle": "Aprobación de PayPal cancelada",
   "billing.paypalCancelled": "No se ha cobrado nada. Tu plan no ha cambiado.",
-  "billing.refundInProgress": "Se está procesando en PayPal un reembolso de {amount} por la parte no usada de tu plan anterior."
+  "billing.refundInProgress": "Se está procesando en PayPal un reembolso de {amount} por la parte no usada de tu plan anterior.",
+  "customer.agent.channelsNeeded": "Elige al menos un canal autorizado y guarda las reglas para generar un plan semanal o activar el modo Asistido o Autopilot.",
+  "customer.agent.chooseChannels": "Elegir canales",
+  "customer.agent.channelsEmpty": "Selecciona al menos un canal para el que el agente pueda planificar."
 }

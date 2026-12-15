@@ -72,6 +72,19 @@ try {
   assert.equal(calls.length, 0);
   assert.equal(await balance(starter), 200);
 
+  // A new workspace has no authorized channels yet: a clear refusal, no AI call and no charge.
+  const empty = await tenant("empty", "agency");
+  await db.update(agentConfigurations, { workspaceId: empty.workspace.id }, { allowedPlatforms: [] });
+  const noChannels = await plan("empty-request-0001");
+  assert.equal(noChannels.status, 409);
+  assert.match(noChannels.body.error, /Choose at least one authorized channel/);
+  assert.equal(calls.length, 0);
+  assert.equal(await balance(empty), 200);
+  const update = await agent(new Request("https://app.example.test/api/agent", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "update_config", mode: "manual", allowedPlatforms: [] }) }));
+  assert.equal(update.status, 400);
+  assert.equal((await update.json()).error, "Choose at least one authorized channel.");
+
   // A Spanish brand on Pro with measured posts: the plan is asked in Spanish and with what performed.
   const pro = await tenant("pro", "pro_ai");
   await db.update(brands, { id: pro.brand.id }, { intelligence: { language: "es" } });

@@ -554,7 +554,7 @@
   "public.features.text07": "AI-Assisted Weekly Content Planning",
   "public.features.text08": "Generate weekly plan suggestions from your brand brief and objectives using your configured OpenAI provider. Review the suggestions before creating posts.",
   "public.features.text09": "On-demand plans use configured platforms and weekly slot limits",
-  "public.features.text10": "Recurring autonomous planning is not available",
+  "public.features.text10": "Weekly Autopilot planning on Pro and Agency, with every draft approved by you",
   "public.features.text11": "Human approval workflow and recorded publishing actions",
   "public.features.text12": "Durable Job Infrastructure",
   "public.features.text13": "Multi-View Content Calendar & Idempotent Publishing Queue",
@@ -1559,7 +1559,7 @@
   "customer.text.237": "Active Brand Strategy & Guardrail Limits",
   "customer.text.238": "Strategic Directive",
   "customer.text.239": "Max Autonomous Posts / Week",
-  "customer.text.24": "Generate a plan from your brand brief, then create and review posts. Recurring autonomous planning is not available.",
+  "customer.text.24": "Generate a weekly plan from your brand profile, then create and review posts. On Pro and Agency, Autopilot plans every week for you; every draft still needs your approval.",
   "customer.text.240": "All generated drafts require approval, including promotional and client content",
   "customer.text.241": "Authorized Channels Allowlist",
   "customer.text.243": "Save Guardrails & Strategy",
@@ -2791,5 +2791,8 @@
   "billing.confirmingReturn": "Confirming with PayPal…",
   "billing.paypalCancelledTitle": "PayPal approval cancelled",
   "billing.paypalCancelled": "Nothing was charged. Your plan has not changed.",
-  "billing.refundInProgress": "A refund of {amount} for the unused part of your previous plan is being processed in PayPal."
+  "billing.refundInProgress": "A refund of {amount} for the unused part of your previous plan is being processed in PayPal.",
+  "customer.agent.channelsNeeded": "Choose at least one authorized channel and save the guardrails to generate a weekly plan or turn on Assisted or Autopilot mode.",
+  "customer.agent.chooseChannels": "Choose channels",
+  "customer.agent.channelsEmpty": "Select at least one channel the agent may plan for."
 }

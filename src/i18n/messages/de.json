@@ -554,7 +554,7 @@
   "public.features.text07": "KI-gestützte wöchentliche Inhaltsplanung",
   "public.features.text08": "Erstelle über deinen eingerichteten OpenAI-Anbieter wöchentliche Planvorschläge aus Markenbriefing und Zielen. Prüfe die Vorschläge, bevor du Beiträge erstellst.",
   "public.features.text09": "Pläne auf Abruf beachten eingerichtete Plattformen und wöchentliche Zeitfensterlimits",
-  "public.features.text10": "Wiederkehrende autonome Planung ist nicht verfügbar",
+  "public.features.text10": "Wöchentliche Autopilot-Planung in Pro und Agency, jeder Entwurf von dir freigegeben",
   "public.features.text11": "Menschlicher Freigabeprozess und protokollierte Veröffentlichungen",
   "public.features.text12": "Beständige Auftragsinfrastruktur",
   "public.features.text13": "Inhaltskalender mit mehreren Ansichten und idempotenter Veröffentlichungswarteschlange",
@@ -1559,7 +1559,7 @@
   "customer.text.237": "Aktive Markenstrategie und Schutzgrenzen",
   "customer.text.238": "Strategische Vorgabe",
   "customer.text.239": "Maximale autonome Beiträge pro Woche",
-  "customer.text.24": "Erstelle aus deinem Markenbriefing einen Plan und anschließend Beiträge zur Prüfung. Wiederkehrende autonome Planung ist nicht verfügbar.",
+  "customer.text.24": "Erstelle einen Wochenplan aus deinem Markenprofil und lege dann Beiträge an und prüfe sie. In Pro und Agency plant Autopilot jede Woche für dich; jeder Entwurf braucht weiterhin deine Freigabe.",
   "customer.text.240": "Alle erstellten Entwürfe erfordern eine Freigabe, auch Werbe- und Kundeninhalte",
   "customer.text.241": "Liste autorisierter Kanäle",
   "customer.text.243": "Schutzregeln und Strategie speichern",
@@ -2791,5 +2791,8 @@
   "billing.confirmingReturn": "Bestätigung mit PayPal…",
   "billing.paypalCancelledTitle": "PayPal-Bestätigung abgebrochen",
   "billing.paypalCancelled": "Es wurde nichts belastet. Dein Plan hat sich nicht geändert.",
-  "billing.refundInProgress": "Eine Erstattung von {amount} für den ungenutzten Teil deines vorherigen Plans wird in PayPal bearbeitet."
+  "billing.refundInProgress": "Eine Erstattung von {amount} für den ungenutzten Teil deines vorherigen Plans wird in PayPal bearbeitet.",
+  "customer.agent.channelsNeeded": "Wähle mindestens einen freigegebenen Kanal und speichere die Regeln, um einen Wochenplan zu erstellen oder den Assistenz- bzw. Autopilot-Modus einzuschalten.",
+  "customer.agent.chooseChannels": "Kanäle wählen",
+  "customer.agent.channelsEmpty": "Wähle mindestens einen Kanal, für den der Agent planen darf."
 }

@@ -68,6 +68,8 @@ export function AgentWorkspaceClient({
   const [generatingPlan, setGeneratingPlan] = useState(false);
   const planRequestKey = React.useRef<string | null>(null);
 
+  // Plans and saved rules need at least one authorized channel; a new workspace starts with none.
+  const channelsSaved = config.allowedPlatforms.length > 0;
   const toggleAllowedPlatform = (id: string) => {
     setAllowedPlatforms((prev) =>
       prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
@@ -182,6 +184,9 @@ export function AgentWorkspaceClient({
     <div className="space-y-8">
       {!planningIncluded && <p role="status" data-planning-unavailable className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">
         {t("customer.agent.planningNeedsPlan")} <Link href="/app/billing" className="font-bold text-cyan-400 underline">{t("customer.agent.seePlans")}</Link>
+      </p>}
+      {planningIncluded && !channelsSaved && <p role="status" data-channels-needed className="rounded-2xl border border-cyan-500/40 bg-cyan-500/10 p-4 text-sm text-cyan-100">
+        {t("customer.agent.channelsNeeded")} <a href="#agent-channels" className="font-bold text-cyan-400 underline">{t("customer.agent.chooseChannels")}</a>
       </p>}
       {/* Top Status & Pause Kill-Switch Banner */}
       <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-6">
@@ -357,7 +362,8 @@ export function AgentWorkspaceClient({
             </div>
             <button
               type="button"
-              disabled={generatingPlan || !planningIncluded}
+              disabled={generatingPlan || !planningIncluded || !channelsSaved}
+              title={planningIncluded && !channelsSaved ? t("customer.agent.channelsNeeded") : undefined}
               onClick={handleRegeneratePlan}
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-4 py-2 text-xs font-bold text-white"
             >
@@ -442,7 +448,7 @@ export function AgentWorkspaceClient({
             </div>
           </div>
 
-          <div>
+          <div id="agent-channels" className="scroll-mt-24">
             <label className="block text-[11px] font-bold uppercase text-[var(--text-muted)]">
               {t("customer.text.241")}
             </label>
@@ -462,11 +468,12 @@ export function AgentWorkspaceClient({
                 </button>
               ))}
             </div>
+            {!allowedPlatforms.length && <p data-channels-empty className="mt-2 text-xs text-amber-300">{t("customer.agent.channelsEmpty")}</p>}
           </div>
 
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !allowedPlatforms.length}
             onClick={() => handleSaveRules()}
             className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-xs font-bold text-white"
           >

@@ -21,7 +21,7 @@ const configurationInput = z.object({
     isPaused: z.boolean().optional(), recurringEnabled: z.boolean().optional(),
     intervalDays: z.number().int().min(1).max(28).default(7),
     maxPostsPerWeek: z.number().int().min(1).max(28).optional(),
-    allowedPlatforms: z.array(z.string().refine(value => Object.hasOwn(SOCIAL_PLATFORM_SPECS, value))).min(1).max(8).optional(),
+    allowedPlatforms: z.array(z.string().refine(value => Object.hasOwn(SOCIAL_PLATFORM_SPECS, value))).min(1, "Choose at least one authorized channel.").max(8).optional(),
     currentStrategy: z.string().max(8000).optional(),
     objectives: z.array(z.string().max(500)).max(20).optional(),
 });
@@ -99,6 +99,7 @@ export async function POST(req: Request) {
             const [configuration] = await db.find(agentConfigurations, eq("workspaceId", ctx.workspace.id));
             if (!configuration) throw new WorkflowError("Agent configuration not found.", 404);
             if (configuration.isPaused) throw new WorkflowError("Resume planning before generating a weekly plan.", 409);
+            if (!configuration.allowedPlatforms.length) throw new WorkflowError("Choose at least one authorized channel and save the guardrails before generating a weekly plan.", 409);
             // The metrics can change between a request and its retry; the key follows them so a retry replays the same request.
             const performance = await recentPerformance(ctx.workspace.id).catch(() => null);
             const performanceTag = createHash("sha256").update(JSON.stringify(performance)).digest("hex").slice(0, 12);

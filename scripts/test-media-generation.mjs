@@ -384,6 +384,8 @@ try {
   const [briefed] = await db.find(schema.mediaAssets, { id: briefPost.automaticMediaId });
   assert.ok(briefed.prompt.startsWith("Creative request from the user"), "The user's request comes first");
   assert.ok(briefed.prompt.includes(studioBrief), "The whole request reaches the media brief");
+  assert.match(briefed.prompt, /\nThe post is about Growing basil indoors\./, "The title is context, not a headline to paint");
+  assert.doesNotMatch(briefed.prompt, /\nPost Growing basil/);
   assert.equal(briefed.generationCredits, 240);
   assert.equal(briefed.durationSeconds, 10);
   assert.deepEqual(briefPost.automaticMedia, { kind: "video", brief: studioBrief, duration: 10 });

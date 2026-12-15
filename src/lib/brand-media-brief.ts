@@ -48,7 +48,8 @@ export function buildBrandMediaBrief(input: {
   const prompt = [
     // The user's own request leads and is never shortened by the brand details that follow.
     request && `Creative request from the user. Follow it faithfully; it takes priority over everything below:\n${request.slice(0, 2000)}`,
-    `${request ? "Post" : `Create ${kind === "gif" ? "a seamless looping animation for a GIF" : `a social ${kind}`} about`} ${short(input.topic || input.title, 120)}.`,
+    // Worded as context: a bare "Post <title>" line was painted as a "Post:" headline.
+    `${request ? "The post is about" : `Create ${kind === "gif" ? "a seamless looping animation for a GIF" : `a social ${kind}`} about`} ${short(input.topic || input.title, 120)}.`,
     input.language && (kind === "image"
       ? `Use ${input.language} for all visible text. Translate source wording if needed; preserve brand names.`
       : `Post language: ${input.language} (for the alt text; keep the clip free of visible text).`),

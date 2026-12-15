@@ -3,6 +3,7 @@
 import { useAppLanguage } from "@/i18n/provider";
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { useToast } from "./ToastProvider";
 import { PulseStatusDot, SPRING_SNAPPY } from "./MotionPrimitives";
@@ -46,9 +47,12 @@ interface AgentActionDTO {
 export function AgentWorkspaceClient({
   config,
   actions,
+  planningIncluded = true,
 }: {
   config: AgentConfigDTO;
   actions: AgentActionDTO[];
+  /** False on plans without AI planning: the page explains it and only offers what the plan allows (manual mode). */
+  planningIncluded?: boolean;
 }) {
   const { t, locale, formatNumber } = useAppLanguage();
   const displayStatus = (value: string) => ["draft","pending_approval","waiting_media","media_failed","approved","scheduled","publishing","published","failed","cancelled","paused","proposed","rejected","executed","completed","manual","assisted","autopilot","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].includes(value) ? t(`customer.status.${value}`) : value;
@@ -176,6 +180,9 @@ export function AgentWorkspaceClient({
 
   return (
     <div className="space-y-8">
+      {!planningIncluded && <p role="status" data-planning-unavailable className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">
+        {t("customer.agent.planningNeedsPlan")} <Link href="/app/billing" className="font-bold text-cyan-400 underline">{t("customer.agent.seePlans")}</Link>
+      </p>}
       {/* Top Status & Pause Kill-Switch Banner */}
       <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-6">
         <div className="flex items-center gap-4">
@@ -250,7 +257,7 @@ export function AgentWorkspaceClient({
               whileTap={{ scale: 0.99 }}
               transition={SPRING_SNAPPY}
               type="button"
-              disabled={saving}
+              disabled={saving || (!planningIncluded && m.id !== "manual")}
               onClick={() => handleSaveRules(m.id)}
               className={`relative rounded-3xl p-6 text-left transition-colors ${
                 active
@@ -350,7 +357,7 @@ export function AgentWorkspaceClient({
             </div>
             <button
               type="button"
-              disabled={generatingPlan}
+              disabled={generatingPlan || !planningIncluded}
               onClick={handleRegeneratePlan}
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-4 py-2 text-xs font-bold text-white"
             >

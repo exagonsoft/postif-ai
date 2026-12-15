@@ -2763,5 +2763,7 @@
   "admin.returnCredits.action": "Return credits",
   "admin.returnCredits.done": "Credits returned",
   "admin.returnCredits.failed": "Could not return the credits",
-  "admin.costs.paid": "Paid ({days} days)"
+  "admin.costs.paid": "Paid ({days} days)",
+  "customer.agent.planningNeedsPlan": "Weekly AI planning and the marketing agent are included in the Pro and Agency plans. On your plan you can keep creating posts in AI Content Studio.",
+  "customer.agent.seePlans": "See plans"
 }

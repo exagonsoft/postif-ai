@@ -275,6 +275,11 @@ try {
   await waitFor(() => page.evaluate(`document.querySelector("[data-video-unavailable]")?.innerText === ${JSON.stringify(en["customer.mediaDraft.videoNeedsPlan"])}`), 10000, "Studio does not explain that video needs a paid plan");
   assert.equal(await page.evaluate(`[...document.querySelectorAll("input[name=studio-generation-media]")].filter(input => input.disabled).length`), 2, "Video and GIF must be disabled on Free");
 
+  // Plans without AI planning say so on the agent page instead of offering a button the server refuses.
+  await page.go(origin + "/app/agent");
+  await waitFor(() => page.evaluate(`document.querySelector("[data-planning-unavailable]")?.innerText.includes(${JSON.stringify(en["customer.agent.planningNeedsPlan"])})`), 10000, "The agent page does not explain that planning needs another plan");
+  assert.ok(await page.evaluate(`[...document.querySelectorAll("button")].find(button => button.innerText.trim() === ${JSON.stringify(en["customer.text.236"])})?.disabled`), "Regenerating the weekly plan must be disabled without planning");
+
   await page.evaluate(`localStorage.setItem("postifai-theme", "light")`);
   await page.go(origin + "/app");
   assert.equal(await page.evaluate("document.documentElement.dataset.theme"), "light", "Saved light theme was not applied");

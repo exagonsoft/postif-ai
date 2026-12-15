@@ -2763,5 +2763,7 @@
   "admin.returnCredits.action": "Devolver créditos",
   "admin.returnCredits.done": "Créditos devolvidos",
   "admin.returnCredits.failed": "Não foi possível devolver os créditos",
-  "admin.costs.paid": "Pago ({days} dias)"
+  "admin.costs.paid": "Pago ({days} dias)",
+  "customer.agent.planningNeedsPlan": "O planejamento semanal com IA e o agente de marketing estão incluídos nos planos Pro e Agency. No seu plano, você pode continuar criando posts no AI Content Studio.",
+  "customer.agent.seePlans": "Ver planos"
 }

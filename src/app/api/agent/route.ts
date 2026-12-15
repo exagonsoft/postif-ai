@@ -1,4 +1,5 @@
 import { brandBrief } from "@/lib/brand-intelligence";
+import { createHash } from "node:crypto";
 import { notificationFields } from "@/lib/notification-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
@@ -9,6 +10,7 @@ import { savePost } from "@/lib/post-workflow";
 import { WorkflowError, canApprove } from "@/lib/post-policy";
 import { generateWeeklyPlan } from "@/lib/ai-engine";
 import { assertBrandEntitlement, assertFeature } from "@/lib/entitlements";
+import { languageName, recentPerformance } from "@/lib/planner-insights";
 import { setRecurringPlanning } from "@/lib/recurring-planner";
 import { SOCIAL_PLATFORM_SPECS } from "@/lib/social-adapters";
 import { z } from "zod";
@@ -97,13 +99,19 @@ export async function POST(req: Request) {
             const [configuration] = await db.find(agentConfigurations, eq("workspaceId", ctx.workspace.id));
             if (!configuration) throw new WorkflowError("Agent configuration not found.", 404);
             if (configuration.isPaused) throw new WorkflowError("Resume planning before generating a weekly plan.", 409);
+            // The metrics can change between a request and its retry; the key follows them so a retry replays the same request.
+            const performance = await recentPerformance(ctx.workspace.id).catch(() => null);
+            const performanceTag = createHash("sha256").update(JSON.stringify(performance)).digest("hex").slice(0, 12);
             const { weeklyPlan, meta } = await generateWeeklyPlan({
                 workspaceId: ctx.workspace.id, userId: ctx.user.id, brandName: ctx.activeBrand.name, brandBrief: brandBrief(ctx.activeBrand),
                 description: ctx.activeBrand.description, audience: ctx.activeBrand.targetAudience,
                 contentPillars: ctx.activeBrand.contentPillars, objectives: configuration.objectives,
                 platforms: configuration.allowedPlatforms, maxPostsPerWeek: configuration.maxPostsPerWeek,
+                // Like the recurring planner: the brand's language and what its recent posts achieved.
+                language: languageName(ctx.activeBrand.intelligence?.language),
+                performance,
                 deadline: Date.now() + 20000,
-                requestKey: typeof body.requestKey === "string" ? `manual-plan:${body.requestKey.slice(0, 100)}` : undefined,
+                requestKey: typeof body.requestKey === "string" ? `manual-plan:${body.requestKey.slice(0, 100)}:${performanceTag}` : undefined,
             });
             const result = await db.transaction(async tx => {
             const [updated] = await tx.update(agentConfigurations, eq("workspaceId", ctx.workspace.id), {

@@ -206,7 +206,8 @@ export async function composeVideo(video: Buffer, options: ComposeOptions) {
       await run(ffmpeg, args, { cwd: directory, timeout: timeout(options.deadline, 45000), killSignal: "SIGKILL", windowsHide: true, maxBuffer: 1024 * 1024 });
     } catch (error) {
       if ((error as { killed?: boolean }).killed) throw Object.assign(new Error("Video finishing exceeded the remaining request budget; it is retried on a later sweep."), { name: "TimeoutError" });
-      throw new Error("FFmpeg could not finish the video.", { cause: error });
+      const detail = String((error as { stderr?: string }).stderr ?? "").trim().slice(-1200);
+      throw new Error(detail ? `FFmpeg could not finish the video: ${detail}` : "FFmpeg could not finish the video.", { cause: error });
     }
     return await readFile(path.join(directory, "out.mp4"));
   } finally {

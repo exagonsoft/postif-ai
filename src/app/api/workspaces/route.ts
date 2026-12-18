@@ -1,4 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
+import { sendInvitationEmail } from "@/lib/account-email";
+import { mailReadiness } from "@/lib/mailer";
+import { getRequestLocale } from "@/i18n/server";
 import { db } from "@/db";
 import { brands, workspaceMembers, auditLogs, posts, socialAccounts, campaigns, workspaces, sessions } from "@/db/schema";
 import { and, eq } from "@/db/filters";
@@ -120,7 +123,20 @@ export async function POST(req: Request) {
             });
             return member;
             });
-            return NextResponse.json({ ok: true, member });
+            const emailQueued = mailReadiness();
+            if (emailQueued) {
+                const invite = { to: invitedEmail, inviterName: ctx.user.name, workspaceName: ctx.workspace.name, role, locale: await getRequestLocale() };
+                after(async () => {
+                    try {
+                        await sendInvitationEmail(invite);
+                    }
+                    catch (error) {
+                        const smtp = error as { code?: string; responseCode?: number; response?: string };
+                        console.error("Workspace invitation email was not sent", { memberId: member.id, code: smtp?.code, responseCode: smtp?.responseCode, response: smtp?.response?.slice(0, 300) });
+                    }
+                });
+            }
+            return NextResponse.json({ ok: true, member, emailQueued });
         }
         if (action === "update_member_role" || action === "remove_member") {
             if (ctx.memberRole !== "owner" && ctx.memberRole !== "admin") {

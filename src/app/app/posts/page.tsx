@@ -3,22 +3,28 @@ import React from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { posts, mediaAssets } from "@/db/schema";
+import { posts, mediaAssets, publishingJobs } from "@/db/schema";
 import { eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { PostsManagerClient } from "@/components/PostsManagerClient";
 import { Wand2 } from "lucide-react";
 import { getWorkspacePublishing } from "@/lib/workspace-publishing";
 export const dynamic = "force-dynamic";
-export default async function PostsPage() {
+export default async function PostsPage({ searchParams }: { searchParams?: Promise<{ postId?: string }> }) {
   const { t } = await getServerI18n();
 
     const ctx = await getAuthContext();
     if (!ctx || !ctx.workspace) {
         redirect("/login");
     }
-    const wsPosts = await db.find(posts, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } });
-    const assets = await db.find(mediaAssets, eq("workspaceId", ctx.workspace.id), {});
+    const [postIdValue, wsPosts, assets, jobs] = await Promise.all([
+      searchParams?.then(params => params.postId),
+      db.find(posts, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } }),
+      db.find(mediaAssets, eq("workspaceId", ctx.workspace.id), {}),
+      db.find(publishingJobs, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } }),
+    ]);
+    const parsedPostId = Number(postIdValue);
+    const focusPostId = Number.isSafeInteger(parsedPostId) && parsedPostId > 0 ? parsedPostId : null;
     const { isTeamWorkspace } = await getWorkspacePublishing(ctx.workspace.id);
     return (<div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -35,8 +41,9 @@ export default async function PostsPage() {
         </Link>
       </div>
 
-      <PostsManagerClient isTeamWorkspace={isTeamWorkspace} memberRole={ctx.memberRole} posts={wsPosts.map((p) => ({
+      <PostsManagerClient isTeamWorkspace={isTeamWorkspace} memberRole={ctx.memberRole} focusPostId={focusPostId} posts={wsPosts.map((p) => ({
             id: p.id,
+            brandId: p.brandId,
             title: p.title,
             baseContent: p.baseContent,
             contentType: p.contentType,
@@ -47,10 +54,16 @@ export default async function PostsPage() {
             approvalNote: p.approvalNote,
             requiresApproval: p.requiresApproval,
             variants: p.variants,
+            mediaIds: p.mediaIds,
+            tiktokOptions: p.tiktokOptions ?? null,
             timezone: p.timezone,
             automaticMedia: p.automaticMedia,
             automaticMediaStatus: assets.find(asset => asset.id === p.automaticMediaId)?.generationStatus || null,
-            media: assets.filter(asset => p.mediaIds.includes(asset.id)).map(asset => ({ id: asset.id, title: asset.title, assetType: asset.assetType, url: `/api/media/${asset.id}/content`, generationStatus: asset.generationStatus })),
+            mediaDraft: !!p.mediaDraft,
+            publishingIssues: jobs.filter(job => job.postId === p.id && ["failed", "blocked", "uncertain"].includes(job.status)).map(job => ({
+              id: job.id, platform: job.platform, status: job.status, errorMessage: job.errorMessage,
+            })),
+            media: assets.filter(asset => p.mediaIds.includes(asset.id)).map(asset => ({ id: asset.id, title: asset.title, assetType: asset.assetType, mimeType: asset.mimeType, url: `/api/media/${asset.id}/content`, generationStatus: asset.generationStatus })),
         }))}/>
     </div>);
 }

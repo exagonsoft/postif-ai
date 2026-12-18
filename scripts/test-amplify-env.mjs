@@ -17,6 +17,7 @@ const env = {
   ENCRYPTION_SECRET: "test-encryption-$MONGODB_DB-${UNSET}-configuration",
   WORKER_SECRET: "test-worker-configuration-that-is-not-production",
   MEDIA_STORAGE_PROVIDER: "s3", S3_MEDIA_REGION: "sa-east-1", S3_MEDIA_BUCKET: "example-media-test", S3_MEDIA_PREFIX: "media/",
+  POSTIF_S3_ACCESS_KEY_ID: "isolated-s3-key", POSTIF_S3_SECRET_ACCESS_KEY: "isolated-s3-secret",
   MAIL_FROM: '"Example Support" <support@example.test>',
   SMTP_URL: "smtps://mailer:quoted'password@example.test:465",
   BILLING_ENABLED: "false",
@@ -47,8 +48,27 @@ assert.deepEqual(collectEnvironmentReferences(patternsSource.replaceAll("\n", "\
 
 const serialized = serializeAmplifyEnvironment({ ...env, FFMPEG_PATH: "", RUNWAY_API_KEY: "   " });
 const parsed = parse(serialized);
+const social = { ...env, SOCIAL_MANAGED_PROVIDERS: "facebook,instagram,threads,linkedin",
+  SOCIAL_OAUTH_APPROVED_PROVIDERS: "legacy-value", INSTAGRAM_OAUTH_CONFIG_ID: "123", LINKEDIN_API_VERSION: "202611" };
+for (const provider of ["FACEBOOK", "INSTAGRAM", "THREADS", "LINKEDIN"]) {
+  social[`${provider}_OAUTH_CLIENT_ID`] = "synthetic-client";
+  social[`${provider}_OAUTH_CLIENT_SECRET`] = "synthetic-secret";
+}
+const serializedSocial = parse(serializeAmplifyEnvironment(social));
+assert.equal(serializedSocial.SOCIAL_MANAGED_PROVIDERS, social.SOCIAL_MANAGED_PROVIDERS);
+assert.equal(serializedSocial.SOCIAL_OAUTH_APPROVED_PROVIDERS, undefined);
+for (const provider of ["FACEBOOK", "INSTAGRAM", "THREADS", "LINKEDIN"]) {
+  assert.equal(serializedSocial[`${provider}_OAUTH_CLIENT_ID`], social[`${provider}_OAUTH_CLIENT_ID`]);
+  assert.equal(serializedSocial[`${provider}_OAUTH_CLIENT_SECRET`], social[`${provider}_OAUTH_CLIENT_SECRET`]);
+}
+const { managedSocialAvailability } = await import("../src/lib/social-managed-config.ts");
+for (const platform of ["facebook", "instagram", "threads", "linkedin"]) {
+  assert.equal(managedSocialAvailability({ ...serializedSocial, NODE_ENV: "production" }).find(item => item.platform === platform).status, "available");
+}
 assert.equal(parsed.MAIL_FROM, env.MAIL_FROM);
 assert.equal(parsed.SMTP_URL, env.SMTP_URL);
+assert.equal(parsed.POSTIF_S3_ACCESS_KEY_ID, env.POSTIF_S3_ACCESS_KEY_ID);
+assert.equal(parsed.POSTIF_S3_SECRET_ACCESS_KEY, env.POSTIF_S3_SECRET_ACCESS_KEY);
 assert.equal(parsed.FFMPEG_PATH, undefined);
 assert.equal(parsed.RUNWAY_API_KEY, undefined);
 assert.equal(new Set(Object.keys(parsed)).size, serialized.trim().split("\n").length);
@@ -56,14 +76,17 @@ assert.doesNotMatch(serialized, /must-not-copy/);
 assert.equal(parsed.NODE_ENV, undefined);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, MONGODB_URI: "" }), /MONGODB_URI/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, S3_MEDIA_BUCKET: "" }), /S3_MEDIA_BUCKET/);
+assert.throws(() => serializeAmplifyEnvironment({ ...env, POSTIF_S3_SECRET_ACCESS_KEY: "" }), /POSTIF_S3_SECRET_ACCESS_KEY/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, MEDIA_STORAGE_PROVIDER: "local" }), /must use S3/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, APP_URL: "http://localhost:3000" }), /HTTPS on Amplify/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, WORKER_SECRET: "too-short" }), /32 characters/);
 assert.throws(() => serializeAmplifyEnvironment({ ...env, VAPID_PUBLIC_KEY: "incomplete" }), /VAPID/);
-assert.throws(() => serializeAmplifyEnvironment({ ...env, BILLING_ENABLED: "true" }), /billing configuration/);
-assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\nMONGODB_URI=other" }), /single-line/);
+// Billing may run on manual payments, so missing PayPal values are allowed; malformed ones still stop the build.
+assert.doesNotThrow(() => serializeAmplifyEnvironment({ ...env, BILLING_ENABLED: "true" }));
+assert.throws(() => serializeAmplifyEnvironment({ ...env, BILLING_ENABLED: "true", PAYPAL_ENVIRONMENT: "production" }), /billing configuration/);
+assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\nMONGODB_URI=other" }), /single-line|MAIL_FROM/);
 assert.equal(parse(serializeAmplifyEnvironment({ ...env, SMTP_URL: "   ", MAIL_FROM: "   " })).SMTP_URL, undefined);
-assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\0value" }), /single-line/);
+assert.throws(() => serializeAmplifyEnvironment({ ...env, MAIL_FROM: "injected\0value" }), /single-line|MAIL_FROM/);
 
 const directory = await mkdtemp(join(tmpdir(), "postif-amplify-env-"));
 const destination = join(directory, ".env.production");

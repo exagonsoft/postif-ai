@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AtSign, Camera, MessageCircle, Music2, Pin, Play, Users, BriefcaseBusiness, ShieldCheck } from "lucide-react";
 import { useAppLanguage } from "@/i18n/provider";
@@ -9,12 +9,18 @@ import type { ManagedProviderAvailability, ManagedSocialSelection } from "@/lib/
 import { useToast } from "./ToastProvider";
 
 const icons = { facebook: Users, instagram: Camera, linkedin: BriefcaseBusiness, x: MessageCircle, tiktok: Music2, pinterest: Pin, youtube: Play, threads: AtSign };
-const errorCodes = ["NOT_CONFIGURED", "APPROVAL_REQUIRED", "AUTHORIZATION_DENIED", "AUTHORIZATION_FAILED", "STATE_INVALID", "PERMISSION_MISSING", "ACCOUNT_UNSUPPORTED", "CHANNEL_LIMIT", "PROVIDER_UNAVAILABLE", "TOKEN_EXPIRED", "MANAGED_APP_CHANGED", "DISCOVERY_INCOMPLETE", "FORBIDDEN", "INVALID_REQUEST"];
+const errorCodes = ["NOT_CONFIGURED", "APPROVAL_REQUIRED", "AUTHORIZATION_DENIED", "AUTHORIZATION_FAILED", "STATE_INVALID", "PERMISSION_MISSING", "PERMISSION_UNCONFIRMED", "FACEBOOK_PAGE_ACCESS_MISSING", "FACEBOOK_PUBLISH_ACCESS_MISSING", "FACEBOOK_TOKEN_INVALID", "INSTAGRAM_ASSET_MISSING", "INSTAGRAM_TOKEN_INVALID", "INSTAGRAM_PROVIDER_REJECTED", "FACEBOOK_USER_TOKEN_REQUIRED", "ACCOUNT_UNSUPPORTED", "CHANNEL_LIMIT", "BRAND_LIMIT", "REQUEST_BLOCKED", "REQUEST_FORMAT", "REQUEST_CROSS_SITE", "REQUEST_ORIGIN", "PROVIDER_UNAVAILABLE", "TOKEN_EXPIRED", "MANAGED_APP_CHANGED", "DISCOVERY_INCOMPLETE", "FORBIDDEN", "INVALID_REQUEST"];
 export function managedSocialErrorKey(code: unknown) {
   return `social.managed.error.${typeof code === "string" && errorCodes.includes(code) ? code : "AUTHORIZATION_FAILED"}`;
 }
 
-export function ManagedSocialConnect({ availability, accounts, canManage, selection, errorCode }: {
+export interface ManagedSocialConnectHandle { open: (platform: SocialPlatform) => void }
+
+// A disconnected account no longer counts as saved or as needing reconnection on its provider card.
+export const isActiveSocialAccount = (account: { status: string }) => account.status !== "disconnected";
+
+export function ManagedSocialConnect({ ref, availability, accounts, canManage, selection, errorCode }: {
+  ref?: React.Ref<ManagedSocialConnectHandle>;
   availability: ManagedProviderAvailability[];
   accounts: { id: number; platform: string; status: string }[];
   canManage: boolean;
@@ -34,12 +40,17 @@ export function ManagedSocialConnect({ availability, accounts, canManage, select
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [completedTicket, setCompletedTicket] = useState<string | null>(null);
+  const [openCount, setOpenCount] = useState(0);
   const permissionsRef = useRef<HTMLElement>(null);
-  useEffect(() => { if (active) permissionsRef.current?.focus(); }, [active]);
+  useEffect(() => { if (active) permissionsRef.current?.focus(); }, [active, openCount]);
+  function open(platform: SocialPlatform) {
+    setActive(platform); setConsent(false); setAnalyticsEnabled(false); setOrganizations(false); setError(null); setOpenCount(count => count + 1);
+  }
+  useImperativeHandle(ref, () => ({ open }));
   const selectedAvailability = availability.find(item => item.platform === active);
   const pending = canManage && selection && completedTicket !== selection.ticket ? selection : null;
   const destination = pending?.destinations.find(item => item.id === destinationId);
-  const video = pending?.platform === "youtube" || pending?.platform === "tiktok";
+  const video = pending?.platform === "youtube" || pending?.platform === "tiktok" && (!destination || destination.permissions.includes("video.publish"));
   const privacyLevels = pending?.platform === "youtube"
     ? (pending.publicPostingAvailable ? ["private", "unlisted", "public"] : ["private"])
     : destination?.privacyLevels ?? [];
@@ -74,7 +85,7 @@ export function ManagedSocialConnect({ availability, accounts, canManage, select
         body: JSON.stringify({ ticket: pending.ticket, destinationId,
           ...(video ? { privacyLevel } : {}),
           ...(pending.platform === "youtube" ? { madeForKids: declaration === "yes" } : {}),
-          ...(pending.platform === "tiktok" ? { aiGenerated: declaration === "yes" } : {}),
+          ...(pending.platform === "tiktok" && video ? { aiGenerated: declaration === "yes" } : {}),
         }),
       });
       const result = await response.json();
@@ -109,6 +120,7 @@ export function ManagedSocialConnect({ availability, accounts, canManage, select
             <span className="min-w-0 text-sm"><strong className="block break-words">{item.name}</strong>
               <span className="block break-words">{item.handle} · {item.accountType}</span>
               <span className="mt-1 block break-words text-xs text-[var(--text-secondary)]">{t("social.managed.permissions")}: {item.permissions.join(", ") || t("social.managed.noPermissions")}</span>
+              {!!item.unknownPermissions?.length && <span className="mt-1 block break-words text-xs text-amber-400">{t("social.managed.unknownPermissions")}: {item.unknownPermissions.join(", ")}</span>}
             </span>
           </label>;
         })}
@@ -136,28 +148,31 @@ export function ManagedSocialConnect({ availability, accounts, canManage, select
       {Object.values(SOCIAL_PLATFORM_SPECS).map(spec => {
         const provider = availability.find(item => item.platform === spec.id);
         const status = provider?.status ?? "not_configured";
-        const connected = accounts.filter(item => item.platform === spec.id);
+        const saved = accounts.filter(item => item.platform === spec.id);
+        const connected = saved.filter(isActiveSocialAccount);
         const reconnect = connected.some(item => item.status !== "connected");
+        const manageTarget = connected.find(item => item.status !== "connected") ?? connected[0] ?? saved[0];
         const Icon = icons[spec.id];
         return <article key={spec.id} className="surface-card flex flex-col gap-3 rounded-3xl p-5" data-managed-provider={spec.id}>
           <h3 className="flex items-center gap-2 font-bold"><Icon className="h-5 w-5 shrink-0" style={{ color: spec.accentColor }} aria-hidden="true" />{spec.name}</h3>
           <p className="text-xs">{t("social.managed.accountCount", { count: formatNumber(connected.length) })} · {t(`social.managed.status.${status}`)}</p>
-          {!!connected.length && <p className="text-xs">{t(reconnect ? "customer.status.reconnect_required" : "customer.status.connected")}</p>}
+          {!!saved.length && <p className="text-xs">{t(!connected.length ? "social.managed.allDisconnected" : reconnect ? "customer.status.reconnect_required" : "customer.status.connected")}</p>}
           <p className="text-xs text-[var(--text-secondary)]">{t(`social.managed.eligibility.${spec.id}`)}</p>
           {status !== "available" && <p className="text-xs text-amber-400">{t(`social.managed.gate.${status}`)}</p>}
           <div className="mt-auto flex flex-wrap items-center gap-3 pt-2">
-            {canManage && <button type="button" disabled={busy || status !== "available" || !!pending} className={buttonClass} onClick={() => { setActive(spec.id); setConsent(false); setAnalyticsEnabled(false); setOrganizations(false); setError(null); }}>
+            {canManage && <button type="button" disabled={busy || status !== "available" || !!pending} className={buttonClass} onClick={() => open(spec.id)}>
               {t(reconnect ? "social.managed.reconnect" : "social.managed.connect")}
             </button>}
-            {!!connected.length && <a className="text-sm underline" href={`#social-account-${connected[0].id}`}>{t("social.managed.manage")}</a>}
+            {manageTarget && <a className="text-sm underline" href={`#social-account-${manageTarget.id}`}>{t("social.managed.manage")}</a>}
           </div>
         </article>;
       })}
     </div>
     {active && selectedAvailability?.status === "available" && canManage && !pending && <section ref={permissionsRef} tabIndex={-1} className="surface-card space-y-4 rounded-3xl p-5" aria-label={t("social.managed.permissionStep")}>
       <h2 className="font-bold">{t("social.managed.permissionStep")} · {SOCIAL_PLATFORM_SPECS[active].name}</h2>
-      <p className="text-sm">{t("social.managed.permissionExplain")}</p>
+      {!(active === "facebook" && selectedAvailability.facebookBusinessLogin) && <p className="text-sm">{t("social.managed.permissionExplain")}</p>}
       <p className="text-sm">{t(`social.managed.eligibility.${active}`)}</p>
+      {active === "facebook" && selectedAvailability.facebookBusinessLogin && <p className="text-sm text-amber-400">{t("social.managed.facebookBusinessNotice")}</p>}
       {["youtube", "tiktok"].includes(active) && !selectedAvailability.publicPostingAvailable && <p className="text-sm text-amber-400">{t("social.managed.privateOnly")}</p>}
       <p className="text-sm text-[var(--text-secondary)]">{t("social.managed.revocation")}</p>
       {selectedAvailability.analyticsAvailable && <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={analyticsEnabled} onChange={event => setAnalyticsEnabled(event.target.checked)} />{t("social.managed.analytics")}</label>}

@@ -1,9 +1,9 @@
 import { db } from "@/db";
-import { brands, posts, socialAccounts, publishingJobs, workspaces, type PostsDocument } from "@/db/schema";
+import { brands, posts, socialAccounts, publishingJobs, workspaces, featureFlags, type PostsDocument } from "@/db/schema";
 import { billingSubscriptions } from "@/db/billing-schema";
 import { publishingReservations } from "@/db/entitlement-schema";
 import { getFreePlan } from "./billing-catalog";
-import { getPayPalEnvironment } from "./paypal";
+import { isCurrentLedger } from "./payments/ledger";
 import { WorkflowError } from "./post-policy";
 
 type Connection = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -16,7 +16,7 @@ export function usagePeriod(now = new Date()) {
 export async function getWorkspaceEntitlements(workspaceId: number, connection: Connection = db) {
   const [subscription] = await connection.find(billingSubscriptions, { workspaceId });
   const candidate = subscription?.planSnapshot;
-  const paid = !!candidate && candidate.slug !== "free" && subscription?.environment === getPayPalEnvironment() && subscription?.paidThrough instanceof Date &&
+  const paid = !!candidate && candidate.slug !== "free" && isCurrentLedger(subscription?.environment) && subscription?.paidThrough instanceof Date &&
     subscription.paidThrough.getTime() > Date.now();
   const plan = paid && candidate ? candidate : await getFreePlan(connection);
   return {
@@ -28,7 +28,21 @@ export async function getWorkspaceEntitlements(workspaceId: number, connection: 
       planning: plan.autopilotEnabled,
       advancedAnalytics: plan.advancedAnalytics,
     },
+    conversationLimits: plan.conversationLimits ?? {
+      contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0,
+    },
   };
+}
+
+export async function assertConversationsEnabled(workspaceId: number, connection: Connection = db) {
+  const [flag] = await connection.find(featureFlags, { key: "conversations_m1", enabled: true }, { limit: 1 });
+  if (!flag) throw new WorkflowError("Conversations is not enabled for this deployment.", 403);
+  const entitlement = await getWorkspaceEntitlements(workspaceId, connection);
+  const limits = entitlement.conversationLimits;
+  if (!limits.contacts && !limits.activeAgents && !limits.publishedAutomations && !limits.monthlyAutomatedConversations && !limits.inboxSeats) {
+    throw new WorkflowError("Conversations is not included in this workspace's current plan.", 403);
+  }
+  return { ...entitlement, limits };
 }
 
 export async function assertFeature(workspaceId: number, feature: "campaigns" | "team" | "planning" | "advancedAnalytics", connection: Connection = db) {
@@ -106,7 +120,7 @@ export async function retainPublishedUsage(post: PostsDocument, connection: Conn
 }
 
 export async function releasePublishingReservation(workspaceId: number, postId: number, connection: Connection) {
-  const jobs = await connection.find(publishingJobs, { workspaceId, postId });
+  const jobs = await connection.find(publishingJobs, { workspaceId, postId }, { sort: { id: 1 } });
   if (jobs.some(job => ["processing", "completed", "uncertain"].includes(job.status) || job.externalPostId || job.encryptedProviderState)) return;
   await connection.update(publishingReservations, { key: `${workspaceId}:${postId}`, status: "reserved" }, { status: "released" });
 }

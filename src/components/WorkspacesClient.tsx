@@ -193,7 +193,10 @@ export function WorkspacesClient({
           {brands.map((brand) => (
             <div key={brand.id} className="elevated-card rounded-2xl p-5">
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-extrabold">{brand.name}</h3>
+                <span className="flex min-w-0 items-baseline gap-3">
+                  <h3 className="truncate text-base font-extrabold">{brand.name}</h3>
+                  <a href={`/app/brand?brandId=${brand.id}`} className="shrink-0 text-xs font-semibold text-cyan-400 hover:underline">{t("brandIntel.page.edit")}</a>
+                </span>
                 <span className="rounded-lg bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-300">
                   {brand.industry}
                 </span>

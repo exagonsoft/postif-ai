@@ -12,21 +12,32 @@ MONGODB_DB=
 # Required: public HTTPS origin, also used for SEO canonical URLs, sitemap and social images.
 # Set the canonical production domain on deployment; loopback HTTP is for local testing only.
 APP_URL=
-# Production on Amplify: SDK default credential chain uses the SSR Compute role.
+# S3 uses the SDK credential provider (for example an SSR Compute role) unless
+# the following application-specific credentials are set together.
 MEDIA_STORAGE_PROVIDER=s3
 S3_MEDIA_REGION=sa-east-1
 S3_MEDIA_BUCKET=
 S3_MEDIA_PREFIX=media/
+# POSTIF_S3_ACCESS_KEY_ID=
+# POSTIF_S3_SECRET_ACCESS_KEY=
+# POSTIF_S3_SESSION_TOKEN=
 # Local development: select local and optionally set an absolute directory.
 # Not required for S3; never use Amplify's ephemeral disk for permanent storage.
 # MEDIA_STORAGE_DIR=
 
 # Optional Managed AI. Customers can configure encrypted OpenAI BYOK in their workspace.
 OPENAI_API_KEY=
-# OPENAI_IMAGE_MODEL=gpt-image-1.5
+# Optional OpenAI admin key limited to the api.usage.read scope. Lets the AI spend guard compare real OpenAI
+# spend with what the app recorded, to detect a key used outside the app. Never used for generation.
+# OPENAI_ADMIN_KEY=
+# OPENAI_IMAGE_MODEL=gpt-image-2.6-flare
+# Image quality: low, medium (default) or high. It sets the cost per image.
+# OPENAI_IMAGE_QUALITY=medium
 # Text-capable orchestrator for durable background image-generation responses.
 # OPENAI_IMAGE_RESPONSE_MODEL=gpt-5.2
 RUNWAY_API_KEY=
+# Video: gen4.5 (default) is text-to-video (~USD 0.60 per 5 s); gen4_turbo animates an AI keyframe image (~USD 0.32 per 5 s, needs OPENAI_API_KEY).
+# RUNWAY_VIDEO_MODEL=gen4.5
 # FFmpeg is required for GIF generation and PNG/WebP-to-JPEG conversion for Instagram.
 # FFMPEG_PATH=
 
@@ -39,7 +50,12 @@ PAYPAL_CLIENT_ID=
 PAYPAL_CLIENT_SECRET=
 PAYPAL_WEBHOOK_ID=
 
-# SMTP also enables email verification and password recovery.
+# SMTP enables email verification, password recovery, workspace invitations and email notifications.
+# Step-by-step setup (Mailpit for local dev, Amazon SES for production): docs/EMAIL_SETUP.md
+# SMTP_URL: smtps://USER:PASS@host:465 (implicit TLS) or smtp://USER:PASS@host:587 (STARTTLS required).
+#   URL-encode special characters in USER/PASS. smtp://localhost:1025 (e.g. Mailpit) is allowed without TLS for local dev.
+# MAIL_FROM: no-reply@example.com or "POSTIF-AI <no-reply@example.com>". Set both or neither.
+# Without SMTP, operators can mark an account verified in /app/admin so invitations can be accepted.
 # Configure each optional notification group completely, or leave it empty.
 SMTP_URL=
 MAIL_FROM=
@@ -50,17 +66,20 @@ VAPID_SUBJECT=
 # Managed social OAuth: optional until the respective provider is explicitly enabled.
 # Comma-separated identifiers: facebook,instagram,linkedin,x,tiktok,pinterest,youtube,threads.
 # Enabling requires the corresponding server client ID/secret and a public HTTPS APP_URL.
-# Approval lists are operator attestations, NOT provider approval or verification.
+# Enable only providers with the required access for the intended environment.
 SOCIAL_MANAGED_PROVIDERS=
-SOCIAL_OAUTH_APPROVED_PROVIDERS=
 # Request additional reviewed analytics scopes only after user opt-in.
 SOCIAL_OAUTH_ANALYTICS_PROVIDERS=
 # Only tiktok,youtube: configure only AFTER their public-posting audit is approved.
 SOCIAL_OAUTH_PUBLIC_POSTING_PROVIDERS=
 FACEBOOK_OAUTH_CLIENT_ID=
 FACEBOOK_OAUTH_CLIENT_SECRET=
+# Optional Facebook Login for Business configuration using a User access token.
+FACEBOOK_OAUTH_CONFIG_ID=
 INSTAGRAM_OAUTH_CLIENT_ID=
 INSTAGRAM_OAUTH_CLIENT_SECRET=
+# Required for managed Instagram Unified Login (Meta app credentials, not Instagram Login credentials).
+INSTAGRAM_OAUTH_CONFIG_ID=
 LINKEDIN_OAUTH_CLIENT_ID=
 LINKEDIN_OAUTH_CLIENT_SECRET=
 # Required YYYYMM when managed LinkedIn is enabled; use an actually supported version.
@@ -70,7 +89,9 @@ LINKEDIN_ORGANIZATIONS_ENABLED=false
 META_GRAPH_API_VERSION=v27.0
 X_OAUTH_CLIENT_ID=
 X_OAUTH_CLIENT_SECRET=
-# TikTok calls its OAuth client ID the client key.
+# TikTok calls its OAuth client ID the client key. Local OAuth and TikTok media
+# retrieval need a public HTTPS APP_URL and an exact registered callback.
+# Verify the media URL prefix in TikTok's developer portal before publishing.
 TIKTOK_OAUTH_CLIENT_ID=
 TIKTOK_OAUTH_CLIENT_SECRET=
 PINTEREST_OAUTH_CLIENT_ID=

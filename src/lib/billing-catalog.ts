@@ -3,8 +3,9 @@ import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { catalogProducts, catalogPlans, catalogVersions, type CatalogVersion, type ProviderRequest } from "@/db/catalog-schema";
 import { SUBSCRIPTION_PLANS, type PlanDefinition } from "./plans";
-import { BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, getPayPalEnvironment, getBillingReadiness, getPayPalCatalogIdentity, createPayPalProduct, createPayPalPlan, getPayPalPlanName, getPayPalProduct, getPayPalPlan, getPayPalPaymentPolicy, renamePayPalPlan, verifyPayPalPlan, type BillingInterval, type PayPalPaymentPolicy } from "./paypal";
+import { BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, refreshPayPalCredentials, getPayPalEnvironment, getBillingReadiness, getPayPalCatalogIdentity, createPayPalProduct, createPayPalPlan, getPayPalPlanName, getPayPalProduct, getPayPalPlan, getPayPalPaymentPolicy, renamePayPalPlan, verifyPayPalPlan, type BillingInterval, type PayPalPaymentPolicy } from "./paypal";
 import { withWorkerDeadline } from "./worker-network";
+import { getCheckoutReadiness, getPaymentSettings } from "./payments/settings";
 import { readPayPalCatalogPlan, readPayPalCatalogProduct } from "./paypal-catalog";
 import { hasPayPalPlanLineBreaks, normalizePayPalPlanDescription } from "./paypal-catalog-text";
 
@@ -24,6 +25,10 @@ export const catalogPlanDefinitionSchema = z.object({
   maxBrands: count.max(10000), maxChannels: count.max(100000), maxPostsPerMonth: count,
   includedMonthlyCredits: count, autopilotEnabled: z.boolean(), teamCollaboration: z.boolean(),
   campaignsEnabled: z.boolean(), advancedAnalytics: z.boolean(), popular: z.boolean().optional(),
+  conversationLimits: z.object({
+    contacts: count, activeAgents: count, publishedAutomations: count,
+    monthlyAutomatedConversations: count, inboxSeats: count,
+  }).default({ contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 }),
   features: z.array(z.string().trim().min(1).max(240)).max(40),
 }).strict().superRefine((plan, ctx) => {
   if (plan.slug === "free") {
@@ -70,7 +75,12 @@ function defaults(): PlanDefinition[] {
   return Object.values(SUBSCRIPTION_PLANS).map(plan => ({ ...structuredClone(plan), purchasable: plan.slug === "free" }));
 }
 function displayDefinition(version: CatalogVersion): PlanDefinition {
-  return { ...version.definition, ...version.presentation };
+  return {
+    ...version.definition, ...version.presentation,
+    conversationLimits: version.definition.conversationLimits ?? {
+      contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0,
+    },
+  };
 }
 function displayRevision(version: CatalogVersion) {
   return version.presentationRevision ?? version.draftRevision;
@@ -82,12 +92,16 @@ export async function getFreePlan(connection: Connection = db): Promise<PlanDefi
   if (!version) fail("The Free catalog snapshot is missing.", 503);
   return { ...displayDefinition(version), catalogVersionId: version.id, purchasable: true };
 }
+/** Paid plans sold through PayPal are published per PayPal environment; manual payments sell locally published plans. */
+export async function catalogEnvironment(connection: Connection = db) {
+  return (await getPaymentSettings(connection)).provider === "manual" ? "local" as const : getPayPalEnvironment();
+}
 export async function getCatalogPlans(): Promise<PlanDefinition[]> {
   return db.transaction(async tx => {
     const plans = await tx.find(catalogPlans);
     const products = await tx.find(catalogProducts);
     if (!plans.length && !products.length) return defaults();
-    const environment = getPayPalEnvironment();
+    const environment = await catalogEnvironment(tx);
     const result = [await getFreePlan(tx)];
     for (const plan of plans) {
       if (plan.slug === "free" || plan.archived || !products.some(product => product.id === plan.productId && !product.archived)) continue;
@@ -118,12 +132,28 @@ export async function getPurchasablePlan(planSlug: string, interval: BillingInte
     return { versionId: version.id, definition: { ...displayDefinition(version), catalogVersionId: version.id, purchasable: true }, paypalPlanId, paypalProductId: version.productRequest.providerId, paymentPolicy: request.paymentPolicy ?? DEFAULT_PAYPAL_PAYMENT_POLICY };
   });
 }
+/** The published plan a manual payment buys: locally published, so no provider mapping is involved. */
+export async function getPurchasableLocalPlan(planSlug: string, interval: BillingInterval, expectedVersionId?: number) {
+  if (!slug.safeParse(planSlug).success || !["month", "year"].includes(interval)) fail("Invalid plan or billing interval.", 400);
+  return db.transaction(async tx => {
+    const [plan] = await tx.find(catalogPlans, { slug: planSlug }, { lock: true });
+    if (!plan || plan.slug === "free" || plan.archived) fail("Plan is not available for checkout.");
+    const [product] = await tx.find(catalogProducts, { id: plan.productId }, { lock: true });
+    if (!product || product.archived) fail("Product is not available for checkout.");
+    const versionId = plan.currentVersions.local;
+    if (!versionId || (expectedVersionId !== undefined && versionId !== expectedVersionId)) fail("Catalog changed or plan is unpublished. Refresh the available plans.");
+    const [version] = await tx.find(catalogVersions, { id: versionId, status: "published", environment: "local" });
+    if (!version) fail("Published catalog snapshot is missing.", 503);
+    return { versionId: version.id, definition: { ...displayDefinition(version), catalogVersionId: version.id, purchasable: true } };
+  });
+}
 export async function getAdminCatalog(actor: Actor) {
   requireCatalogOperator(actor);
+  const [environment, billing] = await Promise.all([catalogEnvironment(), getCheckoutReadiness()]);
   return db.transaction(async tx => ({
     readAt: new Date().toISOString(),
-    environment: getPayPalEnvironment(),
-    billing: getBillingReadiness(),
+    environment,
+    billing,
     products: (await tx.find(catalogProducts)).map(({ paypalProducts, ...product }) => ({
       ...product, paypalProductIds: { sandbox: paypalProducts?.sandbox?.id, live: paypalProducts?.live?.id },
     })),
@@ -158,6 +188,7 @@ function providerPlanDescription(request: ProviderRequest) {
 }
 export async function readCatalogVersionSources(actor: Actor, versionId: number) {
   requireCatalogOperator(actor);
+  await refreshPayPalCredentials();
   if (!id.safeParse(versionId).success) fail("Invalid catalog version identifier.", 400);
   const environment = getPayPalEnvironment(), accountKey = getPayPalCatalogIdentity(), deadline = Date.now() + 20000;
   const snapshot = await db.transaction(async tx => {
@@ -211,11 +242,12 @@ export async function readCatalogVersionSources(actor: Actor, versionId: number)
 export type CatalogSourceComparison = Awaited<ReturnType<typeof readCatalogVersionSources>>;
 export async function verifyCatalogVersion(actor: Actor, versionId: number) {
   requireCatalogOperator(actor);
+  await refreshPayPalCredentials();
   if (!id.safeParse(versionId).success) fail("Invalid catalog version identifier.", 400);
   const [version] = await db.find(catalogVersions, { id: versionId }, { limit: 1, maxTimeMS: 5000 });
   if (!version) fail("Catalog version not found.", 404);
   if (version.status !== "published") fail("Publish or reconcile this version before verifying its complete provider mapping.");
-  if (version.definition.slug === "free" && version.environment === "local") {
+  if (version.environment === "local") {
     return { versionId, status: "local_only" as const, environment: "local" as const, checkedAt: new Date().toISOString() };
   }
   if (version.environment !== getPayPalEnvironment()) fail("Verify this version in its original PayPal environment.");
@@ -388,6 +420,7 @@ async function renamePublishedPlans(user: NonNullable<Actor>["user"], versionId:
 }
 export async function manageCatalog(actor: Actor, input: unknown): Promise<void> {
   const user = requireCatalogOperator(actor);
+  await refreshPayPalCredentials();
   rejectPrototypeKeys(input);
   const parsed = catalogActionSchema.safeParse(input);
   if (!parsed.success) fail(parsed.error.issues.map(issue => issue.message).join(" ").slice(0, 1000), 400);
@@ -452,7 +485,7 @@ type PreparedPayPalSetup = {
   month?: { id: string; name: string; description?: string; paymentPolicy: PayPalPaymentPolicy };
   year?: { id: string; name: string; description?: string; paymentPolicy: PayPalPaymentPolicy };
 };
-async function preparePayPalSetup(planId: number, expectedRevision: number, setup?: PayPalSetupSelection): Promise<PreparedPayPalSetup | undefined> {
+async function preparePayPalSetup(planId: number, expectedRevision: number, setup: PayPalSetupSelection | undefined, local: boolean): Promise<PreparedPayPalSetup | undefined> {
   const [plan] = await db.find(catalogPlans, { id: planId });
   if (!plan || plan.archived || plan.revision !== expectedRevision) fail("Plan changed or is archived.");
   if (plan.detailsUpdatingVersionId) fail("Retry the incomplete plan details update before publishing.");
@@ -460,6 +493,10 @@ async function preparePayPalSetup(planId: number, expectedRevision: number, setu
   if (!product || product.archived) fail("Product is unavailable.");
   if (plan.slug === "free") {
     if (setup) fail("Free is local-only and cannot use PayPal resources.", 400);
+    return;
+  }
+  if (local) {
+    if (setup) fail("Manual payments are the active gateway: plans publish locally and cannot link PayPal resources.", 400);
     return;
   }
   const environment = getPayPalEnvironment(), accountKey = getPayPalCatalogIdentity();
@@ -498,7 +535,8 @@ async function preparePayPalSetup(planId: number, expectedRevision: number, setu
 }
 async function publishPlan(user: NonNullable<Actor>["user"], planId: number, expectedRevision: number, setup?: PayPalSetupSelection) {
   const originalEnvironment = getPayPalEnvironment();
-  const selected = await preparePayPalSetup(planId, expectedRevision, setup);
+  const local = (await getPaymentSettings()).provider === "manual";
+  const selected = await preparePayPalSetup(planId, expectedRevision, setup, local);
   const token = crypto.randomUUID();
   let version = await db.transaction(async tx => {
     const [plan] = await tx.find(catalogPlans, { id: planId }, { lock: true });
@@ -507,7 +545,7 @@ async function publishPlan(user: NonNullable<Actor>["user"], planId: number, exp
     const [product] = await tx.find(catalogProducts, { id: plan.productId }, { lock: true });
     if (!product || product.archived) fail("Product is unavailable.");
     if (selected && product.revision !== selected.productRevision) fail("Product changed while PayPal resources were being verified.");
-    const environment = plan.slug === "free" ? "local" : getPayPalEnvironment();
+    const environment = plan.slug === "free" || local ? "local" : getPayPalEnvironment();
     const approvalKey = environment === "local" ? "local" : getPayPalCatalogIdentity();
     if (selected && (environment !== selected.environment || approvalKey !== selected.accountKey)) fail("PayPal configuration changed while resources were being verified.");
     let pending: CatalogVersion | undefined;

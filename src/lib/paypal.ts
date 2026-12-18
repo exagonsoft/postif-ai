@@ -63,14 +63,47 @@ export function getPayPalEnvironment(env: NodeJS.ProcessEnv = process.env): PayP
   if (value !== "sandbox" && value !== "live") throw new BillingError("PAYPAL_ENVIRONMENT must be sandbox or live.");
   return value;
 }
+export interface PayPalCredentials { clientId: string; secret: string; webhookId: string }
+const PANEL_CREDENTIALS_TTL_MS = 30000;
+let panelCredentials: { value: PayPalCredentials | null; invalid: boolean; loadedAt: number } | undefined;
+/** Record credentials saved in the admin panel (or their absence) for this process. */
+export function setPanelPayPalCredentials(value: PayPalCredentials | null, invalid = false) {
+  panelCredentials = { value, invalid, loadedAt: Date.now() };
+}
+/**
+ * Credentials saved in the admin panel replace the PAYPAL_* environment values. They are read from the
+ * database at most every 30 seconds per process; billing entry points call this before any synchronous
+ * reader (readiness, catalog identity) so a cold instance never falls back to stale values.
+ */
+export async function refreshPayPalCredentials(force = false) {
+  if (!force && panelCredentials && Date.now() - panelCredentials.loadedAt < PANEL_CREDENTIALS_TTL_MS) return;
+  try {
+    const { loadPanelPayPalCredentials } = await import("./payments/settings");
+    const loaded = await loadPanelPayPalCredentials();
+    setPanelPayPalCredentials(loaded.value, loaded.invalid);
+  } catch (error) {
+    // The settings store is unreachable: keep what this process last knew (or the environment) and retry later.
+    if (!panelCredentials) console.error("PayPal panel credentials could not be loaded", { type: error instanceof Error ? error.name : "unknown" });
+    panelCredentials = { value: panelCredentials?.value ?? null, invalid: panelCredentials?.invalid ?? false, loadedAt: Date.now() };
+  }
+}
+export function getPayPalCredentialSource(): "panel" | "environment" {
+  return panelCredentials?.value ? "panel" : "environment";
+}
+function credentialValues(env: NodeJS.ProcessEnv) {
+  const panel = env === process.env ? panelCredentials?.value : undefined;
+  return panel ?? { clientId: env.PAYPAL_CLIENT_ID, secret: env.PAYPAL_CLIENT_SECRET, webhookId: env.PAYPAL_WEBHOOK_ID };
+}
 export function getPayPalCatalogIdentity() {
   const { environment, clientId } = configuration();
   return createHash("sha256").update(`${environment}:${clientId}`).digest("hex");
 }
 export function getBillingReadiness(env: NodeJS.ProcessEnv = process.env) {
-  const values = { PAYPAL_CLIENT_ID: env.PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET: env.PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID: env.PAYPAL_WEBHOOK_ID, BILLING_APP_URL: env.BILLING_APP_URL };
+  const credentials = credentialValues(env);
+  const values = { PAYPAL_CLIENT_ID: credentials.clientId, PAYPAL_CLIENT_SECRET: credentials.secret, PAYPAL_WEBHOOK_ID: credentials.webhookId, BILLING_APP_URL: env.BILLING_APP_URL };
   const missing = Object.entries(values).filter(([, value]) => !value?.trim()).map(([name]) => name);
   const invalid: string[] = [];
+  if (env === process.env && panelCredentials?.invalid) invalid.push("PAYPAL_PANEL_CREDENTIALS");
   if (env.PAYPAL_ENVIRONMENT && !["sandbox", "live"].includes(env.PAYPAL_ENVIRONMENT)) invalid.push("PAYPAL_ENVIRONMENT");
   for (const [name, value] of Object.entries(values)) {
     if (value && (/[\r\n\0]/.test(value) || value.length > 2048)) invalid.push(name);
@@ -84,10 +117,14 @@ export function getBillingReadiness(env: NodeJS.ProcessEnv = process.env) {
   const configured = !missing.length && !invalid.length;
   return { enabled: env.BILLING_ENABLED === "true", configured, ready: env.BILLING_ENABLED === "true" && configured, missing, invalid };
 }
+/**
+ * Startup check. Malformed PayPal values always fail; missing ones do not, because the operator may sell through
+ * another gateway (see lib/payments). Checkout readiness still reports them while PayPal is the active gateway.
+ */
 export function validateBillingConfig(env: NodeJS.ProcessEnv = process.env) {
   if (env.BILLING_ENABLED !== "true") return;
   const readiness = getBillingReadiness(env);
-  if (!readiness.configured) throw new BillingError(`Invalid PayPal billing configuration. Missing: ${readiness.missing.join(", ") || "none"}. Invalid: ${readiness.invalid.join(", ") || "none"}.`);
+  if (readiness.invalid.length) throw new BillingError(`Invalid PayPal billing configuration. Invalid: ${readiness.invalid.join(", ")}.`);
 }
 export function requireBilling() {
   const readiness = getBillingReadiness();
@@ -100,8 +137,7 @@ export function billingReturnUrl() {
 }
 function configuration() {
   const environment = getPayPalEnvironment();
-  const clientId = process.env.PAYPAL_CLIENT_ID;
-  const secret = process.env.PAYPAL_CLIENT_SECRET;
+  const { clientId, secret } = credentialValues(process.env);
   if (!clientId?.trim() || !secret?.trim()) throw new BillingError("Configure PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET.");
   if (/[\r\n\0]/.test(clientId + secret) || clientId.length + secret.length > 4096) throw new BillingError("Invalid PayPal credentials configuration.");
   return { environment, clientId, secret, origin: environment === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com" };
@@ -114,6 +150,7 @@ function signal(deadline?: number) {
 let tokenCache: { identity: string; token: string; expiresAt: number } | undefined;
 let tokenRequest: { identity: string; promise: Promise<string> } | undefined;
 async function accessToken(deadline?: number) {
+  await refreshPayPalCredentials();
   const config = configuration();
   const identity = `${config.environment}:${config.clientId}:${config.secret}`;
   if (tokenCache?.identity === identity && tokenCache.expiresAt > Date.now()) return tokenCache.token;
@@ -290,6 +327,36 @@ export async function getPayPalDispute(id: string) {
   }
   return dispute;
 }
+export interface PayPalCapture { id: string; status: string; amount?: PayPalMoney; custom_id?: string }
+export interface PayPalOrder {
+  id: string; status: string;
+  links?: { href: string; rel: string }[];
+  purchase_units?: { custom_id?: string; amount?: PayPalMoney; payments?: { captures?: PayPalCapture[] } }[];
+}
+/** One-time order (Orders v2) for a fixed USD amount; the buyer approves it on PayPal and we capture it afterwards. */
+export async function createPayPalOrder(input: { customId: string; description: string; amountCents: number; returnUrl: string; cancelUrl: string }, requestId: string) {
+  const order = await paypalRequest<PayPalOrder>("/v2/checkout/orders", { method: "POST", requestId, body: {
+    intent: "CAPTURE",
+    purchase_units: [{ custom_id: input.customId, description: input.description.slice(0, 127),
+      amount: { currency_code: "USD", value: (input.amountCents / 100).toFixed(2) } }],
+    payment_source: { paypal: { experience_context: { brand_name: "POSTIF-AI", shipping_preference: "NO_SHIPPING", user_action: "PAY_NOW",
+      return_url: input.returnUrl, cancel_url: input.cancelUrl } } },
+  } });
+  if (typeof order?.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(order.id)) throw new BillingError("PayPal returned no order identifier.", 502);
+  return { id: order.id, url: trustedPayPalUrl(order.links?.find(link => link.rel === "payer-action" || link.rel === "approve")?.href) };
+}
+export async function getPayPalOrder(id: string, deadline?: number) {
+  return paypalRequest<PayPalOrder>(`/v2/checkout/orders/${providerId(id)}`, { deadline });
+}
+/** Captures an approved order. A repeated or already completed capture is answered by reading the order again. */
+export async function capturePayPalOrder(id: string, requestId: string) {
+  try {
+    return await paypalRequest<PayPalOrder>(`/v2/checkout/orders/${providerId(id)}/capture`, { method: "POST", requestId, body: {} });
+  } catch (error) {
+    if (!(error instanceof BillingError) || error.status === 503) throw error;
+    return getPayPalOrder(id);
+  }
+}
 export function moneyCents(amount: PayPalMoney | undefined) {
   if (!amount || amount.currency_code !== "USD" || typeof amount.value !== "string" || !/^\d+(?:\.\d{1,2})?$/.test(amount.value)) return null;
   const [whole, fraction = ""] = amount.value.split(".");
@@ -331,7 +398,8 @@ export function trustedPayPalUrl(value: string | undefined) {
   return url.href;
 }
 export async function verifyPayPalWebhook(headers: Headers, event: PayPalEvent) {
-  const webhookId = process.env.PAYPAL_WEBHOOK_ID;
+  await refreshPayPalCredentials();
+  const webhookId = credentialValues(process.env).webhookId;
   if (!webhookId?.trim()) throw new BillingError("PAYPAL_WEBHOOK_ID must be configured.");
   const names = ["paypal-auth-algo", "paypal-cert-url", "paypal-transmission-id", "paypal-transmission-sig", "paypal-transmission-time"];
   if (names.some(name => !headers.get(name))) throw new BillingError("Missing PayPal webhook signature headers.", 400);
@@ -343,4 +411,18 @@ export async function verifyPayPalWebhook(headers: Headers, event: PayPalEvent) 
     },
   });
   if (result.verification_status !== "SUCCESS") throw new BillingError("Invalid PayPal webhook signature.", 400);
+}
+/** Checks credentials before an operator saves them: PayPal must issue an access token for them. */
+export async function testPayPalCredentials(credentials: Pick<PayPalCredentials, "clientId" | "secret">) {
+  const environment = getPayPalEnvironment();
+  let response: Response;
+  try {
+    response = await fetch(`${environment === "sandbox" ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com"}/v1/oauth2/token`, {
+      method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Basic ${Buffer.from(`${credentials.clientId}:${credentials.secret}`).toString("base64")}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: "grant_type=client_credentials",
+    });
+  } catch { throw new BillingError("PayPal could not be reached to verify these credentials. Nothing was saved.", 502); }
+  if (!response.ok) throw new BillingError(`PayPal ${environment} rejected these credentials (HTTP ${response.status}). Nothing was saved.`, 400);
+  return environment;
 }

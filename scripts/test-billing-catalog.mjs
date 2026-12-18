@@ -92,7 +92,7 @@ async function create(kind, input, requestId) {
 function resource(id) { return [...resources.values()].find(item => item.id === id); }
 const { getPayPalPlanName } = await import("../src/lib/paypal.ts");
 globalThis.__catalogTest = {
-  db, BillingError, getPayPalPlanName,
+  db, BillingError, getPayPalPlanName, async refreshPayPalCredentials() {},
   DEFAULT_PAYPAL_PAYMENT_POLICY: { autoBillOutstanding: false, paymentFailureThreshold: 1 },
   getPayPalPaymentPolicy: provider => provider.paymentPolicy ?? { autoBillOutstanding: false, paymentFailureThreshold: 1 },
   getPayPalEnvironment: () => environment,
@@ -125,13 +125,18 @@ registerHooks({
       if (specifier === "@/db") return { url: "catalog-mock:db", shortCircuit: true };
       if (specifier === "@/db/schema") return { url: "catalog-mock:schema", shortCircuit: true };
       if (specifier === "./paypal") return { url: "catalog-mock:paypal", shortCircuit: true };
+      if (specifier === "./payments/settings") return { url: "catalog-mock:payment-settings", shortCircuit: true };
     }
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url === "catalog-mock:payment-settings") return { format: "module", shortCircuit: true, source: `
+      export async function getPaymentSettings() { return { provider: globalThis.__catalogTest.paymentProvider ?? "paypal", manualInstructions: "Pay by transfer." }; }
+      export async function getCheckoutReadiness() { return { provider: globalThis.__catalogTest.paymentProvider ?? "paypal", ...globalThis.__catalogTest.getBillingReadiness() }; }
+    ` };
     if (url === "catalog-mock:db") return { format: "module", shortCircuit: true, source: "export const db = globalThis.__catalogTest.db;" };
     if (url === "catalog-mock:schema") return { format: "module", shortCircuit: true, source: 'export const auditLogs = { name: "audit_logs", defaults: () => ({ createdAt: new Date() }), unique: ["id"] }; export const users = { name: "users" };' };
-    if (url === "catalog-mock:paypal") return { format: "module", shortCircuit: true, source: `export const { BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, getPayPalPlanName, getPayPalPaymentPolicy, getPayPalEnvironment, getPayPalCatalogIdentity, getBillingReadiness, createPayPalProduct, createPayPalPlan, getPayPalProduct, getPayPalPlan, renamePayPalPlan, verifyPayPalPlan } = globalThis.__catalogTest;` };
+    if (url === "catalog-mock:paypal") return { format: "module", shortCircuit: true, source: `export const { refreshPayPalCredentials, BillingError, DEFAULT_PAYPAL_PAYMENT_POLICY, getPayPalPlanName, getPayPalPaymentPolicy, getPayPalEnvironment, getPayPalCatalogIdentity, getBillingReadiness, createPayPalProduct, createPayPalPlan, getPayPalProduct, getPayPalPlan, renamePayPalPlan, verifyPayPalPlan } = globalThis.__catalogTest;` };
     return next(url, context);
   },
 });

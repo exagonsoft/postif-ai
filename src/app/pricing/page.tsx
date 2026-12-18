@@ -1,4 +1,5 @@
 import { getServerI18n } from "@/i18n/server";
+import { TRIAL_CREDITS } from "@/lib/trial-credits";
 import React from "react";
 import Link from "next/link";
 import { PublicShell } from "@/components/PublicShell";
@@ -74,6 +75,10 @@ export default async function PricingPage() {
                         <span>{feat}</span>
                       </li>
                     ))}
+                    {plan.slug === "free" && <li className="flex items-start gap-2.5" data-trial-credits>
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                      <span>{t("billing.trialCredits", { count: formatNumber(TRIAL_CREDITS) })}</span>
+                    </li>}
                   </ul>
                 </div>
 
@@ -99,7 +104,7 @@ export default async function PricingPage() {
             <span className="font-semibold text-violet-400">{t("public.pricing.text09")}</span>{" "}{t("public.pricing.text10")}</p>
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {Object.entries(AI_OPERATION_COSTS).map(([key, item]) => (
+            {Object.entries(AI_OPERATION_COSTS).filter(([, item]) => item.credits > 0).map(([key, item]) => (
               <div key={key} className="elevated-card rounded-2xl p-4">
                 <div className="text-xs font-semibold text-[var(--text-secondary)]">
                   {t(`public.operation.${key}`)}

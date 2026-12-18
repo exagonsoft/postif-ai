@@ -27,7 +27,7 @@ export function adminStatus(t: Translate, value: string) {
   return statuses.has(value) ? `${t(`admin.status.${value.toLowerCase()}`)} (${value})` : value;
 }
 
-const phases = new Set(["sweep", "publishing", "subscriptions", "automatic_media", "ai_reconciliation", "credentials", "media", "planning", "analytics", "notifications", "billing_reconciliation", "media_upload_cleanup"]);
+const phases = new Set(["sweep", "spend_guard", "post_metrics", "publishing", "subscriptions", "automatic_media", "ai_reconciliation", "credentials", "media", "planning", "analytics", "notifications", "billing_reconciliation", "media_upload_cleanup"]);
 export function adminPhase(t: Translate, value: string) {
   return phases.has(value) ? `${t(`admin.phases.${value}`)} (${value})` : value;
 }

@@ -1,6 +1,7 @@
 import { getMediaStorageConfig } from "./media-storage-config";
 import { validateBillingConfig } from "./paypal";
 import { validateManagedSocialConfiguration } from "./social-managed-config";
+import { validateMailConfig } from "./mailer";
 
 export function validateRuntimeConfig(env: NodeJS.ProcessEnv = process.env) {
   for (const key of ["MONGODB_URI", "MONGODB_DB", "ENCRYPTION_SECRET", "APP_URL", "WORKER_SECRET"]) {
@@ -14,7 +15,7 @@ export function validateRuntimeConfig(env: NodeJS.ProcessEnv = process.env) {
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || url.search || url.hash || url.pathname !== "/" || (url.protocol !== "https:" && !(loopback && url.protocol === "http:"))) throw new Error("APP_URL must be an HTTPS origin (HTTP is allowed only on loopback for local testing).");
   getMediaStorageConfig(env);
-  if (env.SMTP_URL && (!env.MAIL_FROM || !["smtp:", "smtps:"].includes(new URL(env.SMTP_URL).protocol))) throw new Error("Configure a valid SMTP_URL and MAIL_FROM together.");
+  validateMailConfig(env);
   const pushKeys = [env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT];
   if (pushKeys.some(Boolean) && !pushKeys.every(Boolean)) throw new Error("Configure all VAPID values together, or leave all empty.");
   validateBillingConfig(env);

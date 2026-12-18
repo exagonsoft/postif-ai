@@ -51,8 +51,19 @@ async function convertMedia(bytes: Buffer, extension: "gif" | "jpg", arguments_:
   }
 }
 
-export function videoToGif(video: Buffer, options: ConversionOptions = {}) {
-  return convertMedia(video, "gif", ["-t", "5", "-an", "-filter_complex", "fps=10,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"], options);
+// The strictest publishing target (X simple media upload) accepts GIFs up to 5 MB.
+export const GIF_MAX_BYTES = 5 * 1024 * 1024;
+function gifArguments(longestSide: number, colors: number, dither: string) {
+  // Fit the longest side so portrait video does not become an oversized 480px-wide GIF.
+  const scale = `scale='if(gt(iw,ih),${longestSide},-2)':'if(gt(iw,ih),-2,${longestSide})':flags=lanczos`;
+  return ["-t", "5", "-an", "-filter_complex",
+    `fps=10,${scale},split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=${dither}:diff_mode=rectangle`, "-loop", "0"];
+}
+export async function videoToGif(video: Buffer, options: ConversionOptions = {}) {
+  const gif = await convertMedia(video, "gif", gifArguments(480, 256, "none"), options);
+  if (gif.length <= GIF_MAX_BYTES) return gif;
+  // Very detailed footage: one smaller pass; the caller's size gates still apply to the result.
+  return convertMedia(video, "gif", gifArguments(360, 128, "bayer:bayer_scale=3"), options);
 }
 export function imageToJpeg(image: Buffer, options: ConversionOptions = {}) {
   return convertMedia(image, "jpg", ["-frames:v", "1", "-q:v", "2"], options);

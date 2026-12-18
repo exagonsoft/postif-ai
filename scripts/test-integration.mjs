@@ -7,7 +7,10 @@ const { generateSessionToken, hashToken } = await import("../src/lib/crypto.ts")
 if (process.env.MONGO_TEST_DATABASE !== "true") throw new Error("Run through the isolated MongoDB test runner.");
 import assert from "node:assert/strict";
 import { config } from "dotenv";
+// Pages embed every translation for the language switcher; assert only on what is rendered.
+const renderedHtml = html => html.replace(/<script\b[\s\S]*?<\/script>/gi, "").replace(/<!--.*?-->/g, "");
 const { deleteMedia } = await import("../src/lib/media-storage.ts");
+const { nextScheduleSlot } = await import("../src/lib/schedule-slots.ts");
 config({ path: ".env.local", quiet: true });
 const origin = process.env.TEST_APP_URL || "http://localhost:3000";
 const accounts = [];
@@ -54,7 +57,7 @@ try {
   await request("/api/auth", null, { action: "register", email: "short@example.test", name: "Short password", password: "short" }, 400);
   const user = await account();
   const cookie = user.cookie;
-  await request("/api/billing", cookie, { action: "change_plan", planSlug: "agency" }, 503);
+  await request("/api/billing", cookie, { action: "change_plan", planSlug: "agency", billingCycle: "monthly", catalogVersionId: 1 }, 503);
   await request("/api/billing", cookie, { action: "topup_credits", credits: 5000 }, 501);
   await request("/api/media", cookie, { action: "create", title: "Legacy placeholder" }, 410);
   await request("/api/social", cookie, { action: "connect", platform: "x" }, 400);
@@ -67,7 +70,7 @@ try {
   const [initialWorkspace] = await db.find(schema.workspaces, { id: setupUser.workspaceId });
   const setupPage = await fetch(origin + "/onboarding", { headers: { Cookie: setupUser.cookie } });
   assert.equal(setupPage.status, 200);
-  assert.ok((await setupPage.text()).replace(/<!--.*?-->/g, "").includes("Configure Your Workspace"));
+  assert.ok(renderedHtml(await setupPage.text()).includes("Tell us about your brand"));
   await db.update(schema.workspaces, { id: setupUser.workspaceId }, { aiCreditsBalance: 17, postsPublishedThisMonth: 3 });
   await db.update(schema.aiConfigurations, { workspaceId: setupUser.workspaceId }, { encryptedApiKey: "preserved-test-ciphertext", keyLast4: "test", preferredModel: "gpt-4o" });
   const setupInput = { action: "complete", workspaceId: setupUser.workspaceId, workspaceName: "Configured Workspace", brandName: "Configured Brand", description: "Customer supplied brand details", platforms: ["linkedin"], aiBillingMode: "byok" };
@@ -109,7 +112,7 @@ try {
   assert.equal((await db.find(schema.workspaces, { ownerId: setupUser.userId })).length, 2, "Creating another workspace must be explicit");
   assert.equal((await db.find(schema.workspaces, { id: setupUser.workspaceId }))[0].name, "Configured Workspace");
   assert.equal((await db.find(schema.sessions, { userId: setupUser.userId }))[0].activeWorkspaceId, additionalWorkspace.workspaceId);
-  const future = new Date(Date.now() + 86400000).toISOString();
+  const future = nextScheduleSlot(new Date(Date.now() + 86400000), "UTC").toISOString();
   const input = { action: "create", title: "Integration approval post", topic: "Gardening", baseContent: "Three ways to grow herbs indoors.", platforms: ["linkedin"], status: "scheduled", scheduledAt: future, requiresApproval: true };
   await ((args)=>db.insert(schema.workspaceMembers,{workspaceId:args[0],invitedEmail:"pending@example.test",memberName:"Pending invite",role:"editor",status:"invited"}).then(rows=>({rows})))([user.workspaceId]);
   const { requiresApproval: omitted, ...defaultInput } = input;
@@ -118,7 +121,7 @@ try {
   assert.equal(soloDefault.post.requiresApproval, false);
   assert.equal(soloDefault.post.status, "scheduled", "Solo users should not need approval, even with a pending invitation");
   const soloStudio = await (await fetch(origin + "/app/studio", { headers: { Cookie: cookie } })).text();
-  assert.ok(soloStudio.includes("Let me review first")); assert.ok(!soloStudio.includes("Request Approval"));
+  assert.ok(renderedHtml(soloStudio).includes("Let me review first")); assert.ok(!renderedHtml(soloStudio).includes("Request Approval"));
   const { data: created } = await request("/api/posts", cookie, input);
   const id = created.post.id;
   assert.equal(created.post.status, "pending_approval");
@@ -130,7 +133,7 @@ try {
   const { data: teamDefault } = await request("/api/posts", cookie, { ...defaultInput, title: "Team default approval" });
   assert.equal(teamDefault.post.requiresApproval, true); assert.equal(teamDefault.post.status, "pending_approval");
   const teamStudio = await (await fetch(origin + "/app/studio", { headers: { Cookie: cookie } })).text();
-  assert.ok(teamStudio.includes("Team publishing permission")); assert.ok(teamStudio.includes("Request Approval"));
+  assert.ok(renderedHtml(teamStudio).includes("Team publishing permission")); assert.ok(renderedHtml(teamStudio).includes("Request Approval"));
   await db.update(schema.workspaceMembers, { workspaceId: user.workspaceId, userId: other.userId }, { role: "editor" });
   await request("/api/auth", other.cookie, { action: "switch_workspace", workspaceId: user.workspaceId });
   await request("/api/onboarding", other.cookie, { action: "complete", workspaceName: "Not the owner" }, 403);
@@ -174,14 +177,15 @@ try {
   await request("/api/auth", other.cookie, { action: "switch_workspace", workspaceId: user.workspaceId }, 403);
   const { data: approved } = await request("/api/posts", cookie, { action: "update", postId: id, status: "approved" });
   assert.equal(approved.post.status, "scheduled"); assert.ok(approved.post.approvedAt);
-  await request("/api/posts", cookie, { action: "update", postId: id, status: "scheduled", scheduledAt: new Date(Date.now() + 172800000).toISOString() });
+  await request("/api/posts", cookie, { action: "update", postId: id, status: "scheduled", scheduledAt: nextScheduleSlot(new Date(Date.now() + 172800000), "UTC").toISOString() });
   const jobs = (await ((args)=>db.find(schema.publishingJobs,{postId:args[0]},{}).then(rows=>({rows})))([id])).rows;
   assert.equal(jobs.filter(job => job.status === "queued").length, 1); assert.equal(jobs.filter(job => job.status === "cancelled").length, 1);
   const { data: edited } = await request("/api/posts", cookie, { action: "update", postId: id, baseContent: "Changed after approval", status: "scheduled" });
   assert.equal(edited.post.status, "pending_approval"); assert.equal(edited.post.approvedAt, null);
   await request("/api/posts", cookie, { action: "update", postId: id, status: "cancelled" });
   const { data: automatic } = await request("/api/posts", cookie, { ...input, requiresApproval: false, status: "published" });
-  assert.equal(automatic.post.status, "scheduled"); assert.equal(automatic.post.publishedAt, null);
+  assert.equal(automatic.post.status, "failed"); assert.equal(automatic.post.publishedAt, null);
+  assert.equal(automatic.publishing[0].status, "blocked");
   await Promise.all([request("/api/jobs", cookie, { action: "run_due" }), request("/api/jobs", cookie, { action: "run_due" })]);
   const blocked = (await ((args)=>db.find(schema.publishingJobs,{postId:args[0]},{}).then(rows=>({rows})))([automatic.post.id])).rows;
   assert.equal(blocked[0].status, "blocked"); assert.equal(blocked[0].externalPostId, null);

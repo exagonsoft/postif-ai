@@ -12,7 +12,7 @@ The initial environment-only task updated the buildspec, allowlist, audit/prepar
 
 ## Application inventory
 
-There are **27 application variables**. The reviewed runtime list is `config\amplify-env.json`; `env_sample` documents exactly the same names, enforced by tests. Five optional/defaulted overrides are commented out instead of adding unnecessary active assignments: `WORKER_BUDGET_MS`, `MEDIA_STORAGE_DIR`, `OPENAI_IMAGE_MODEL`, `OPENAI_IMAGE_RESPONSE_MODEL` and `FFMPEG_PATH`. Feature credentials remain documented because they are needed when those features are enabled.
+The reviewed runtime list is `config\amplify-env.json`; `env_sample` documents exactly the same names, enforced by tests. Optional/defaulted overrides are commented out instead of adding unnecessary active assignments. Feature credentials remain documented because they are needed when those features are enabled.
 
 Classification: **S** required at startup; **F** required when the relevant feature is enabled/used; **O** optional/defaulted; **P** deliberately client-public; **K** server secret; **B** build/platform control; **W** worker-only setting. Variables without K are still server-side configuration unless explicitly marked P. A feature requirement can also become a startup requirement through the existing conditional validator.
 
@@ -29,10 +29,14 @@ Classification: **S** required at startup; **F** required when the relevant feat
 | `S3_MEDIA_REGION` | F, startup on Amplify | S3 region; production target is `sa-east-1`. Not `AWS_REGION`. |
 | `S3_MEDIA_BUCKET` | F, startup on Amplify | Actual private production bucket name, with no hardcoded application fallback. |
 | `S3_MEDIA_PREFIX` | F, startup on Amplify | Validated safe prefix ending with `/`; configured convention is `media/`. |
+| `POSTIF_S3_ACCESS_KEY_ID`, `POSTIF_S3_SECRET_ACCESS_KEY` | O, K | Explicit S3 credentials; set both together, or omit both to use the SDK credential provider. Prefer the compute role where available. |
+| `POSTIF_S3_SESSION_TOKEN` | O, K | Session token for temporary explicit S3 credentials; requires the access key pair. |
 | `OPENAI_API_KEY` | F, K | Platform-managed text/image generation. BYOK keys are encrypted per workspace in MongoDB, not supplied through this variable. |
-| `OPENAI_IMAGE_MODEL` | O | Image model selection; existing default is `gpt-image-1.5`. |
+| `OPENAI_IMAGE_MODEL` | O | Image model selection; default `gpt-image-2.6-flare` (`gpt-image-1.5` was retired by OpenAI on 2026-12-01 and is no longer accepted). |
+| `OPENAI_IMAGE_QUALITY` | O | `low`, `medium` (default) or `high`. Sets the cost per image; see the cost notes before raising it. |
 | `OPENAI_IMAGE_RESPONSE_MODEL` | O | Responses model for supported asynchronous image generation; existing default is `gpt-5.2`. |
 | `RUNWAY_API_KEY` | F, K | Managed video generation, also used in the GIF generation workflow. |
+| `RUNWAY_VIDEO_MODEL` | O | `gen4.5` (default): text-to-video, about USD 0.60 per 5 seconds; follows camera moves and transformations. `gen4_turbo`: animates a keyframe image drawn first with `OPENAI_IMAGE_MODEL`, about USD 0.07 + 0.25 per 5 seconds, needs `OPENAI_API_KEY`. Videos last 5 or 10 seconds (120 or 240 credits). |
 | `FFMPEG_PATH` | O | Explicit runtime-compatible executable override. Otherwise uses the traced `ffmpeg-static` binary; production does not silently fall back to PATH. |
 | `SMTP_URL` | F, K | Credential-bearing SMTP/SMTPS URL for verification, password recovery and email notifications. Requires `MAIL_FROM` when set. |
 | `MAIL_FROM` | F | Sender address/header, not a `mailto:` URL; needed for account email with SMTP. |
@@ -55,8 +59,7 @@ runtime environment as secret-bearing, just as for PayPal/AI credentials.
 
 | Variables | Requirement |
 | --- | --- |
-| `SOCIAL_MANAGED_PROVIDERS` | Explicit comma-separated enablement: `facebook,instagram,linkedin,x,tiktok,pinterest,youtube,threads`; empty disables new managed authorization without deleting legacy connections. |
-| `SOCIAL_OAUTH_APPROVED_PROVIDERS` | Operator attestation that the listed applications have the required production access; not a substitute for provider review. |
+| `SOCIAL_MANAGED_PROVIDERS` | Explicit comma-separated enablement: `facebook,instagram,linkedin,x,tiktok,pinterest,youtube,threads`; empty disables new managed authorization without deleting legacy connections. Enable only providers with the required access. |
 | `SOCIAL_OAUTH_ANALYTICS_PROVIDERS` | Providers whose additional reporting scopes are approved; requested only after user opt-in. |
 | `SOCIAL_OAUTH_PUBLIC_POSTING_PROVIDERS` | Only `tiktok,youtube`; leave empty until each required posting audit and product-compliance review is complete. Default is private-only for those managed connections. |
 | `FACEBOOK_OAUTH_CLIENT_ID`, `FACEBOOK_OAUTH_CLIENT_SECRET` | Required only when managed Facebook is enabled. |
@@ -98,10 +101,11 @@ These are not additional application variables to copy into `.env.production`.
 | Names | Classification | Treatment |
 | --- | --- | --- |
 | `NODE_ENV` | B, runtime platform control | Set to production by Next.js production commands; `production:check` explicitly selects production loading. Used for instrumentation, secure cookies and FFmpeg/storage guards. Do not configure it as an Amplify custom secret. |
+| `FACEBOOK_OAUTH_DIAGNOSTICS` | Development-only control | Only read in development; classified but never copied into the production SSR environment. |
 | `NEXT_RUNTIME` | B, runtime framework control | Next.js selects the instrumentation runtime. Do not supply it as custom configuration. |
 | `AWS_APP_ID`, `AWS_BRANCH` | B, O runtime host markers | Amplify-owned build identifiers. Required by the environment-preparation CLI; also consulted by the FFmpeg host guard. Not serialized. |
 | `AWS_EXECUTION_ENV` | O, platform runtime marker | AWS-owned FFmpeg host-detection signal; not serialized or required from Console. |
-| `APP_ORIGIN` | F, W; separate HTTP invoker | `infra\worker-trigger.yaml:72-82` maps its AppOrigin template parameter to this variable. This is intentionally not an alias for Next.js `APP_URL`. |
+| `APP_ORIGIN` | F, W; separate HTTP invoker | The `Invoker` function in `infra\worker-trigger.yaml` maps its AppOrigin template parameter to this variable. This is intentionally not an alias for Next.js `APP_URL`. |
 | `WORKER_SECRET_ARN` | F, W; separate HTTP invoker | Same template maps an existing Secrets Manager secret identifier. The invoker reads the raw worker token and only sends authenticated HTTP requests to Next.js. The template's schedule is disabled by default; nothing was deployed. |
 | `MONGO_TEST_DATABASE` | Test-only | Isolated MongoDB test/fixture safety guard, not a production feature flag. |
 | `MEDIA_STORAGE_UNIT_TEST` | Test-only | Allows isolated S3 mocks, not production storage behavior. |
@@ -153,7 +157,7 @@ Instead of raw `printenv | grep >>`, the helper performs the same documented roo
 
 1. Audit `src` and `next.config.ts` using the TypeScript AST. Cover direct, bracket, optional-chain, aliased, destructured, typed `ProcessEnv` and literal-loop accesses.
 2. Compare every discovered name to the reviewed policy. PayPal uses static accesses and supported literal loops; no dynamic Price resolver remains. New unclassified names, stale entries, duplicate entries and unsupported dynamic lookups fail the build rather than being silently omitted or automatically published.
-3. Keep only the explicit runtime allowlist. Omit unset/blank optional values; never copy arbitrary variables, platform markers, AWS credentials or `NEXT_PUBLIC_*` prefixes.
+3. Keep only the explicit runtime allowlist. Omit unset/blank optional values; never copy arbitrary variables, platform markers, `AWS_*` credentials or `NEXT_PUBLIC_*` prefixes.
 4. Run the existing full runtime validator against the selected values with production semantics. Require S3 on Amplify and HTTPS for its application origin. Do not require permanent `MEDIA_STORAGE_DIR` in S3 mode.
 5. Encode one assignment per line, preserving quotes, hashes, backslashes and literal dollar signs under Next.js dotenv expansion. Reject actual CR/LF/NUL and values that cannot be represented losslessly; report names, never values.
 6. Write a new restricted-permission temporary file and atomically replace `.env.production`. Repeated runs replace, not append; failed validation leaves an existing valid file untouched. Remove the named temporary file even on failure. POSIX mode is 0600; Windows does not enforce these POSIX mode bits.
@@ -204,9 +208,9 @@ Absent defaulted settings are not errors. Local billing is disabled, Runway and 
 
 ## AWS and browser isolation
 
-S3 configuration comes from `S3_MEDIA_REGION`, `S3_MEDIA_BUCKET` and `S3_MEDIA_PREFIX`. Both S3 client constructors use the SDK default credential chain with an explicit region and no embedded credentials. The intended production identity is the already attached Amplify SSR compute role. This task did not inspect its live policy or credential source; temporary-role authentication and bucket access still need live confirmation.
+S3 configuration comes from `S3_MEDIA_REGION`, `S3_MEDIA_BUCKET` and `S3_MEDIA_PREFIX`. S3 clients use the explicit `POSTIF_S3_ACCESS_KEY_ID` and `POSTIF_S3_SECRET_ACCESS_KEY` pair, with optional `POSTIF_S3_SESSION_TOKEN`, when configured. Otherwise they use the SDK default credential chain, such as the Amplify SSR compute role. Partial explicit credentials fail validation instead of falling back silently. Live credential and bucket access still need confirmation.
 
-Do not add `AWS_REGION` as a custom Amplify variable or introduce static AWS keys. Maintain least-privilege bucket/prefix access through the compute role. SDK-managed credential-provider context must remain runtime-managed, not copied from the build.
+Do not add `AWS_REGION` or `AWS_*` credential names as custom Amplify variables. Prefer least-privilege access through the compute role. If explicit POSTIF S3 credentials are configured, they are copied into the sensitive server deployment artifact and require restricted artifact access and rotation; SDK-managed credential-provider context remains runtime-managed.
 
 `next.config.ts` has no `env` object that would inline server credentials into browser bundles. No public-prefixed environment variables are propagated. Only the VAPID public key has a justified browser delivery path through authenticated settings; private VAPID/provider/DB/encryption values remain server configuration. The output directory is `.next`, not a public directory containing `.env.production`.
 
@@ -221,6 +225,16 @@ Restrict Amplify app/build/artifact/cache access and retention to necessary trus
 **Separate recommended future change, not implemented:** retrieve server secrets at runtime using AWS Secrets Manager or SSM SecureString. This needs an approved secret layout and nonsecret identifier, exact-resource compute-role read permissions (plus KMS decrypt permissions if required), a bounded/cached server-only loader before instrumentation validation and before MongoDB/crypto/provider consumers, and a reviewed initialization strategy. Build-time validation and any prerendering must be separated from real runtime secret retrieval without weakening production startup checks or fetching secrets back into the artifact. The current direct `process.env` consumers would need coordinated adaptation. No such dependency, IAM change or secret-management replacement was silently introduced.
 
 The optional HTTP invoker already has its own Secrets Manager token retrieval in its undeployed template; that does not make the Next.js application's secrets runtime-managed.
+
+## Publishing schedule design
+
+New scheduled posts select one of six local times: 06:00, 09:00, 12:00, 15:00, 18:00 or 21:00, in the post's chosen IANA timezone. The server validates the slot; previously scheduled times remain valid unless changed. Publish Now is independent of these slots. Calendar drag opens the editor so the user can confirm the date and time.
+
+A single six-times-per-day UTC cron cannot represent these local slots worldwide, including fractional offsets and daylight-saving transitions. The existing disabled `infra\worker-trigger.yaml` template invokes `/api/worker` every minute; the application compares due UTC timestamps and uses the existing claims, approval checks and subscription reservations. The local `npm run worker` poller invokes it every 30 seconds. Execution can be late because of trigger delays, outages, backlogs or provider processing; slots are not a delivery-time guarantee.
+
+Interactive Studio media drafts are advanced by authenticated requests while the page is open, without invoking the worker sweep or processing other posts. Provider task IDs and reservations remain durable; after leaving the page, the user can resume a waiting draft from Posts. If provider submission is uncertain, it is not automatically repeated. The existing worker can still process queued media, including scheduled-media jobs, and also runs other maintenance phases.
+
+This design does not provision, enable or validate a production trigger. Before production, confirm the hosting runtime, configure and authorize a reliable trigger and monitoring, and separately design the remaining periodic phases. Starting the current poller processes due publications and other queued work.
 
 ## Verification and remaining deployment work
 

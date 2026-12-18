@@ -1,3 +1,5 @@
+import { evaluateSpendGuard } from "./ai-costs";
+import { trackPostMetrics } from "./post-metrics";
 import { randomUUID } from "node:crypto";
 import { db } from "@/db";
 import { workerStates } from "@/db/worker-schema";
@@ -12,6 +14,19 @@ import { renewSocialCredentials, syncSocialAnalytics } from "./social-lifecycle"
 import { hasTime, workerBudgetMs, type WorkerOptions } from "./worker-budget";
 import { withWorkerDeadline } from "./worker-network";
 import { cleanupExpiredMediaUploads } from "./media-upload-intents";
+import { processConversationEvents } from "./conversation-runtime";
+import { recordIncident } from "./platform-incidents";
+
+/**
+ * Failures that should alert operators. Items only the customer can fix (reported as actionNeeded, such as a
+ * revoked social token) are recorded on their account and do not degrade the sweep, so one customer's
+ * expired connection cannot keep the platform alarm firing.
+ */
+export function platformFailures(result: unknown) {
+  if (!result || typeof result !== "object" || !("failed" in result)) return 0;
+  const { failed, actionNeeded } = result as { failed: unknown; actionNeeded?: unknown };
+  return Math.max(0, (Number(failed) || 0) - (Number(actionNeeded) || 0));
+}
 
 type Phase = { name: string; budget: number; run: (options: WorkerOptions) => Promise<unknown> };
 export async function runWorkerSweep() {
@@ -29,9 +44,12 @@ export async function runWorkerSweep() {
     { name: "media", budget: 14000, run: options => refreshPendingMedia({ ...options, limit: 3 }) },
     { name: "planning", budget: 16000, run: options => runRecurringPlanning({ ...options, limit: 2 }) },
     { name: "analytics", budget: 5000, run: options => syncSocialAnalytics({ ...options, limit: 2 }) },
+    { name: "post_metrics", budget: 6000, run: options => trackPostMetrics({ deadline: options.deadline, limit: 5 }) },
     { name: "notifications", budget: 5000, run: options => deliverNotifications({ ...options, limit: 2 }) },
     { name: "billing_reconciliation", budget: 5000, run: options => refreshSubscriptionAllowances({ ...options, limit: 1, reconcile: true }) },
     { name: "media_upload_cleanup", budget: 4000, run: options => cleanupExpiredMediaUploads({ ...options, limit: 3 }) },
+    { name: "spend_guard", budget: 6000, run: () => evaluateSpendGuard() },
+    { name: "conversation_events", budget: 2500, run: options => processConversationEvents({ deadline: options.deadline ?? Date.now(), limit: 10 }) },
   ];
   const claim = await db.transaction(async tx => {
     const [existing] = await tx.find(workerStates, { key: "sweep" }, { lock: true });
@@ -56,16 +74,20 @@ export async function runWorkerSweep() {
       });
       try {
         const result = await withWorkerDeadline(phaseDeadline, () => phase.run({ deadline: phaseDeadline }));
-        const partial = !!result && typeof result === "object" && "failed" in result && Number(result.failed) > 0;
-        if (partial) failed = true;
+        const partial = platformFailures(result) > 0;
+        if (partial) {
+          failed = true;
+          await recordIncident({ source: "worker", key: `phase:${phase.name}:degraded`, message: `Worker phase ${phase.name} reported ${platformFailures(result)} platform failure(s).` });
+        }
         results[phase.name] = { status: partial ? "degraded" : "completed", result };
         await db.update(workerStates, { key: `phase:${phase.name}`, token }, {
           status: partial ? "degraded" : "completed", heartbeatAt: new Date(), completedAt: new Date(), result,
         });
-      } catch {
+      } catch (error) {
         failed = true;
         results[phase.name] = { status: "failed" };
         console.error("Worker phase failed", { phase: phase.name });
+        await recordIncident({ source: "worker", key: `phase:${phase.name}:failed`, message: error instanceof Error ? `${error.name}: ${error.message}` : String(error) });
         await db.update(workerStates, { key: `phase:${phase.name}`, token }, {
           status: "failed", heartbeatAt: new Date(), completedAt: new Date(), error: "Phase failed. Inspect private application logs and configuration.",
         });

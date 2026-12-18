@@ -10,12 +10,15 @@
     "db:migrate": "node scripts/migrate.mjs",
     "worker": "node scripts/worker.mjs",
     "worker:once": "node scripts/worker.mjs --once",
-    "test": "node scripts/test-workflow.mjs && node scripts/test-amplify-env.mjs && node scripts/test-client-ai.mjs && node scripts/test-seo.mjs && node scripts/test-i18n.mjs && node scripts/test-legal.mjs && node scripts/test-sidebars.mjs && node scripts/test-admin-access.mjs && node scripts/test-billing.mjs && node scripts/test-billing-catalog.mjs && node scripts/test-social-lifecycle.mjs && node scripts/test-social-managed-ui.mjs && node scripts/test-worker-ai.mjs && node scripts/test-direct-uploads.mjs",
+    "test": "node scripts/test-workflow.mjs && node scripts/test-mailer.mjs && node scripts/test-amplify-env.mjs && node scripts/test-client-ai.mjs && node scripts/test-seo.mjs && node scripts/test-i18n.mjs && node scripts/test-onboarding.mjs && node scripts/test-brand-intelligence.mjs && node --test scripts/test-video-end-card.mjs && node scripts/test-legal.mjs && node scripts/test-sidebars.mjs && node scripts/test-cursors.mjs && node scripts/test-admin-access.mjs && node scripts/test-billing.mjs && node scripts/test-billing-catalog.mjs && node scripts/test-social-lifecycle.mjs && node scripts/test-social-managed-ui.mjs && node scripts/test-immediate-publishing-ui.mjs && node scripts/test-tiktok-media.mjs && node scripts/test-tiktok-post-options.mjs && node scripts/test-tiktok-post-controls.mjs && node scripts/test-tiktok-publishing.mjs && node scripts/test-tiktok-duration.mjs && node scripts/test-conversations.mjs && node scripts/test-worker-ai.mjs && node scripts/test-direct-uploads.mjs",
     "test:seo": "node scripts/test-seo.mjs",
     "test:i18n": "node scripts/test-i18n.mjs",
     "test:legal": "node scripts/test-legal.mjs",
     "test:sidebars": "node scripts/test-sidebars.mjs",
     "test:billing": "node scripts/test-billing.mjs",
+    "test:mail": "node scripts/test-mailer.mjs",
+    "mail:test": "node scripts/send-test-email.mjs",
+    "test:conversations": "node scripts/test-conversations.mjs",
     "db:init": "node scripts/migrate.mjs",
     "admin:create": "node scripts/create-operator.mjs",
     "test:admin": "node scripts/test-admin-access.mjs",
@@ -23,7 +26,8 @@
     "test:catalog:db": "node scripts/test-catalog-publication-mongo.mjs",
     "production:check": "node scripts/check-production.mjs",
     "test:db": "node scripts/test-mongo.mjs",
-    "test:storage": "node scripts/test-media-storage.mjs"
+    "test:storage": "node scripts/test-media-storage.mjs",
+    "test:e2e": "node scripts/test-e2e.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1169.0",

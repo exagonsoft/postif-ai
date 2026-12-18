@@ -22,6 +22,7 @@ const newDefinition: PlanDefinition = {
   maxBrands: 1, maxChannels: 3, maxPostsPerMonth: 30, includedMonthlyCredits: 0,
   autopilotEnabled: false, teamCollaboration: false, campaignsEnabled: true,
   advancedAnalytics: false, features: [],
+  conversationLimits: { contacts: 0, activeAgents: 0, publishedAutomations: 0, monthlyAutomatedConversations: 0, inboxSeats: 0 },
 };
 
 export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminCatalog }) {
@@ -117,7 +118,7 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
     finally { setBusy(false); }
   }
   async function publish(plan: AdminCatalog["plans"][number], setup?: PayPalSetupSelection) {
-    if (!setup && plan.slug !== "free" && !plan.publishingVersionId && !plan.currentVersions[catalog.environment]) {
+    if (!setup && plan.slug !== "free" && catalog.environment !== "local" && !plan.publishingVersionId && !plan.currentVersions[catalog.environment]) {
       setConfiguringId(plan.id);
       return;
     }
@@ -127,13 +128,11 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
         plan.slug === "free" ? t("admin.catalog.freePublished") : t("admin.catalog.published", { name: plan.draft.name }), plan.id);
     } finally { setPublishingId(null); }
   }
-  return <section ref={catalogRef} className="surface-card space-y-6 rounded-3xl p-6">
-    <div>
-      <h2 className="text-xl font-bold">{t("admin.catalog.title", { environment: catalog.environment })}</h2>
+  return <section ref={catalogRef} aria-label={t("admin.catalog.title", { environment: catalog.environment })} className="space-y-4">
+    <div className="space-y-4">
       <CatalogBlockControls containerRef={catalogRef} />
-      <p className="mt-2 text-xs text-[var(--text-muted)]">{t("admin.catalog.blocksHelp")}</p>
-      <details className="mt-4 rounded-xl border border-[var(--border-subtle)] p-4">
-        <summary className="cursor-pointer py-2 font-semibold">{t("admin.catalog.statusHelp")}</summary>
+      <details className="surface-card rounded-2xl px-5 py-3">
+        <summary className="cursor-pointer py-2 font-bold">{t("admin.catalog.statusHelp")}</summary>
         <div className="pt-2">
       <p className="mt-2 text-sm"><strong>{t("admin.catalog.mongoLocal")}</strong> {t("admin.catalog.recordsHelp")}</p>
       <p className="mt-2 text-xs text-[var(--text-muted)]">{t("admin.catalog.readAt", { date: formatDate(catalog.readAt) })}</p>
@@ -143,7 +142,8 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
       <p className="mt-2 text-sm">{t("admin.catalog.customerBilling")} <strong>{t(catalog.billing.enabled ? "admin.enabled" : "admin.disabled")}</strong>. {t("admin.catalog.mappingCount", { linked: formatNumber(linkedPlans.length), paid: formatNumber(paidPlans.length), environment: catalog.environment })}</p>
       {!!catalog.billing.missing.length && <p className="mt-2 text-sm text-amber-400">{t("admin.catalog.missingConfig", { names: catalog.billing.missing.join(", ") })}</p>}
       {!!catalog.billing.invalid.length && <p className="mt-2 text-sm text-amber-400">{t("admin.catalog.invalidConfig", { names: catalog.billing.invalid.join(", ") })}</p>}
-      <button className="mt-3 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={busy} onClick={() => void verify()}>{t("admin.catalog.checkConnection")}</button>
+      {catalog.environment === "local" && <p className="mt-2 text-sm text-cyan-400">{t("admin.catalog.manualGateway")}</p>}
+      <button className="mt-3 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={busy || catalog.environment === "local"} onClick={() => void verify()}>{t("admin.catalog.checkConnection")}</button>
       {connection && <p role="status" className="mt-3 text-sm text-emerald-400">{t("admin.catalog.connectionVerified", { environment: connection.environment, date: formatDate(connection.checkedAt), products: formatNumber(connection.products), plans: formatNumber(connection.plans) })}</p>}
         </div>
       </details>
@@ -152,8 +152,8 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
     {feedbackPlanId === null && message && <p role="status" className="text-emerald-400">{message}</p>}
     <fieldset disabled={busy} className="space-y-6 disabled:opacity-60">
       {!catalog.products.length && !catalog.plans.length && <button className={control} type="button" onClick={() => void perform({ action: "initialize_defaults" }, t("admin.catalog.initialized"))}>{t("admin.catalog.initialize")}</button>}
-      <details open className="rounded-2xl border border-[var(--border-subtle)] p-4">
-        <summary className="cursor-pointer py-2 text-lg font-bold">{t("admin.catalog.plans", { count: formatNumber(catalog.plans.length) })}</summary>
+      <details open className="surface-card rounded-2xl px-5 py-3">
+        <summary className="cursor-pointer py-2 font-bold">{t("admin.catalog.plans", { count: formatNumber(catalog.plans.length) })}</summary>
         <div className="space-y-3 pt-3">
         <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.chooseHelp")}</p>
         {catalog.plans.map(plan => <CatalogPlanCard key={plan.id} plan={plan}
@@ -163,7 +163,7 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
           onPublish={() => void publish(plan)}
           onConfigure={() => setConfiguringId(plan.id)}
           onEdit={() => {
-            setEditingId(plan.id); setEditingRevision(plan.revision); setProductId(plan.productId); setDefinition({ ...plan.draft, description: plan.draft.description ?? "" });
+            setEditingId(plan.id); setEditingRevision(plan.revision); setProductId(plan.productId); setDefinition({ ...plan.draft, description: plan.draft.description ?? "", conversationLimits: plan.draft.conversationLimits ?? newDefinition.conversationLimits });
             if (draftRef.current) { draftRef.current.open = true; draftRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); }
           }}
           onArchive={() => void perform({ action: "archive_plan", id: plan.id, revision: plan.revision, archived: !plan.archived }, t("admin.catalog.planVisibility"))}>
@@ -179,13 +179,13 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
               const versionId = visibleVersionId(plan);
               if (versionId) void readSources(versionId);
             }} />
-          {configuringId === plan.id && <details open className="mt-3 rounded-xl border border-[var(--border-subtle)] p-3">
+          {configuringId === plan.id && catalog.environment !== "local" && <details open className="mt-3 rounded-xl border border-[var(--border-subtle)] p-3">
             <summary className="cursor-pointer py-2 font-semibold">{t("admin.setup.label", { name: plan.draft.name })}</summary>
             <PayPalSetupForm key={`${plan.id}:${plan.publishingVersionId ?? "new"}:${catalog.environment}`} plan={plan} environment={catalog.environment} busy={busy}
             linkedProductId={catalog.products.find(product => product.id === plan.productId)?.paypalProductIds[catalog.environment]}
             onSubmit={setup => void publish(plan, setup)} onCancel={() => setConfiguringId(null)} />
           </details>}
-          {catalog.versions.filter(version => version.id === plan.currentVersions[catalog.environment]).map(version => <PayPalPlanNameUpdate key={version.id} version={version} environment={catalog.environment} busy={busy}
+          {catalog.versions.filter(version => version.environment !== "local" && version.id === plan.currentVersions[catalog.environment]).map(version => <PayPalPlanNameUpdate key={version.id} version={version} environment={catalog.environment} busy={busy}
             onConfirm={details => void perform({ action: "update_plan_details", versionId: version.id, revision: plan.revision, ...details, confirm: true }, t("admin.catalog.detailsSaved"), plan.id)} />)}
           <details><summary className="cursor-pointer rounded-lg py-2 text-sm font-semibold text-[var(--text-secondary)]">{t("admin.catalog.history")}</summary>{catalog.versions.filter(version => version.planId === plan.id).map(version => <details key={version.id} className="mt-3 rounded-lg border border-[var(--border-subtle)] p-3 text-xs">
             <summary className="cursor-pointer py-2 font-semibold">{t("admin.catalog.versionSummary", { id: version.id, environment: version.environment, status: adminStatus(t, version.status), monthly: formatNumber(version.definition.monthlyPrice), annual: formatNumber(version.definition.annualMonthlyPrice * 12, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), credits: formatNumber(version.definition.includedMonthlyCredits) })}</summary>
@@ -197,7 +197,7 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
             <p>{t("admin.catalog.lastVerification", { status: adminStatus(t, version.syncStatus), date: version.syncCheckedAt ? formatDate(version.syncCheckedAt) : t("admin.notRecorded") })}</p>
             {version.syncError && <p role="alert" className="text-rose-400">{version.syncError}</p>}
             <button type="button" disabled={version.status !== "published" || (version.environment !== "local" && version.environment !== catalog.environment)} onClick={() => void verify(version.id)}>{t("admin.catalog.verifyProduct")}</button>
-            {version.id !== plan.currentVersions[catalog.environment] && <PayPalPlanNameUpdate version={version} environment={catalog.environment} busy={busy}
+            {version.environment !== "local" && version.id !== plan.currentVersions[catalog.environment] && <PayPalPlanNameUpdate version={version} environment={catalog.environment} busy={busy}
               onConfirm={details => void perform({ action: "update_plan_details", versionId: version.id, revision: plan.revision, ...details, confirm: true }, t("admin.catalog.historicalSaved"), plan.id)} />}
             {verifications[version.id] && <p className="text-emerald-400">{t(verifications[version.id].status === "local_only" ? "admin.catalog.localVerified" : "admin.catalog.paypalVerified")} {t("admin.catalog.checkedAt", { date: formatDate(verifications[version.id].checkedAt) })}</p>}
             </div>
@@ -205,8 +205,8 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
         </CatalogPlanCard>)}
         </div>
       </details>
-      <details ref={draftRef} className="rounded-2xl border border-[var(--border-subtle)] p-4">
-        <summary className="cursor-pointer py-2 text-lg font-bold">{t(editingId ? "admin.catalog.editDraft" : "admin.catalog.createDraft")}</summary>
+      <details ref={draftRef} className="surface-card rounded-2xl px-5 py-3">
+        <summary className="cursor-pointer py-2 font-bold">{t(editingId ? "admin.catalog.editDraft" : "admin.catalog.createDraft")}</summary>
         <div className="space-y-3 pt-3">
         <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.draftHelp")}</p>
         <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.editDetailsHelp")}</p>
@@ -221,13 +221,17 @@ export function BillingCatalogAdmin({ initialCatalog }: { initialCatalog: AdminC
           {numericFields.map(field => <label key={field}>{label(field)}{field.includes("Price") ? " (USD)" : ""}<input className={control} type="number" required min={0} max={field.includes("Price") ? 100000 : 10000000} step={field.includes("Price") ? "0.01" : "1"} value={definition[field]} onChange={event => setDefinition({ ...definition, [field]: Number(event.target.value) })} /></label>)}
           <label>{t("admin.catalog.defaultAi")}<select className={control} value={definition.defaultAiMode} onChange={event => setDefinition({ ...definition, defaultAiMode: event.target.value as "managed" | "byok" })}><option value="byok">BYOK</option><option value="managed">{t("admin.catalog.managed")}</option></select></label>
           {booleanFields.map(field => <label key={field} className="flex items-center gap-2"><input type="checkbox" checked={definition[field] ?? false} onChange={event => setDefinition({ ...definition, [field]: event.target.checked })} />{label(field)}</label>)}
+          <fieldset className="grid gap-3 rounded-xl border border-[var(--border-subtle)] p-3 sm:col-span-3 sm:grid-cols-3">
+            <legend className="px-2 text-sm font-semibold">{t("admin.catalog.conversationLimits")}</legend>
+            {(["contacts", "activeAgents", "publishedAutomations", "monthlyAutomatedConversations", "inboxSeats"] as const).map(field => <label key={field}>{t(`admin.planFields.conversationLimits.${field}`)}<input className={control} type="number" min={0} max={10000000} step={1} value={definition.conversationLimits[field]} onChange={event => setDefinition({ ...definition, conversationLimits: { ...definition.conversationLimits, [field]: Number(event.target.value) } })} /></label>)}
+          </fieldset>
           <label className="sm:col-span-3">{t("admin.catalog.features")}<textarea className={control} value={definition.features.join("\n")} onChange={event => setDefinition({ ...definition, features: event.target.value.split("\n") })} /></label>
           <button className={control} type="submit">{t(editingId ? "admin.catalog.saveRevision" : "admin.catalog.createLocalPlan")}</button>
           <button type="button" onClick={() => { setEditingId(0); setEditingRevision(0); setDefinition(newDefinition); }}>{t("admin.catalog.newPlan")}</button>
         </form>
         </div>
       </details>
-      <details className="rounded-2xl border border-[var(--border-subtle)] p-4">
+      <details className="surface-card rounded-2xl px-5 py-3">
         <summary className="cursor-pointer py-2 font-semibold">{t("admin.catalog.products")}</summary>
         <div className="mt-3 space-y-3">
           <p className="text-sm text-[var(--text-secondary)]">{t("admin.catalog.productsHelp")}</p>

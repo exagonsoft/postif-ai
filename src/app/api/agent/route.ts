@@ -1,3 +1,6 @@
+import { brandBrief } from "@/lib/brand-intelligence";
+import { createHash } from "node:crypto";
+import { notificationFields } from "@/lib/notification-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { agentConfigurations, agentActions, notifications, auditLogs } from "@/db/schema";
@@ -7,6 +10,7 @@ import { savePost } from "@/lib/post-workflow";
 import { WorkflowError, canApprove } from "@/lib/post-policy";
 import { generateWeeklyPlan } from "@/lib/ai-engine";
 import { assertBrandEntitlement, assertFeature } from "@/lib/entitlements";
+import { languageName, recentPerformance } from "@/lib/planner-insights";
 import { setRecurringPlanning } from "@/lib/recurring-planner";
 import { SOCIAL_PLATFORM_SPECS } from "@/lib/social-adapters";
 import { z } from "zod";
@@ -17,7 +21,7 @@ const configurationInput = z.object({
     isPaused: z.boolean().optional(), recurringEnabled: z.boolean().optional(),
     intervalDays: z.number().int().min(1).max(28).default(7),
     maxPostsPerWeek: z.number().int().min(1).max(28).optional(),
-    allowedPlatforms: z.array(z.string().refine(value => Object.hasOwn(SOCIAL_PLATFORM_SPECS, value))).min(1).max(8).optional(),
+    allowedPlatforms: z.array(z.string().refine(value => Object.hasOwn(SOCIAL_PLATFORM_SPECS, value))).min(1, "Choose at least one authorized channel.").max(8).optional(),
     currentStrategy: z.string().max(8000).optional(),
     objectives: z.array(z.string().max(500)).max(20).optional(),
 });
@@ -95,13 +99,20 @@ export async function POST(req: Request) {
             const [configuration] = await db.find(agentConfigurations, eq("workspaceId", ctx.workspace.id));
             if (!configuration) throw new WorkflowError("Agent configuration not found.", 404);
             if (configuration.isPaused) throw new WorkflowError("Resume planning before generating a weekly plan.", 409);
+            if (!configuration.allowedPlatforms.length) throw new WorkflowError("Choose at least one authorized channel and save the guardrails before generating a weekly plan.", 409);
+            // The metrics can change between a request and its retry; the key follows them so a retry replays the same request.
+            const performance = await recentPerformance(ctx.workspace.id).catch(() => null);
+            const performanceTag = createHash("sha256").update(JSON.stringify(performance)).digest("hex").slice(0, 12);
             const { weeklyPlan, meta } = await generateWeeklyPlan({
-                workspaceId: ctx.workspace.id, userId: ctx.user.id, brandName: ctx.activeBrand.name,
+                workspaceId: ctx.workspace.id, userId: ctx.user.id, brandName: ctx.activeBrand.name, brandBrief: brandBrief(ctx.activeBrand),
                 description: ctx.activeBrand.description, audience: ctx.activeBrand.targetAudience,
                 contentPillars: ctx.activeBrand.contentPillars, objectives: configuration.objectives,
                 platforms: configuration.allowedPlatforms, maxPostsPerWeek: configuration.maxPostsPerWeek,
+                // Like the recurring planner: the brand's language and what its recent posts achieved.
+                language: languageName(ctx.activeBrand.intelligence?.language),
+                performance,
                 deadline: Date.now() + 20000,
-                requestKey: typeof body.requestKey === "string" ? `manual-plan:${body.requestKey.slice(0, 100)}` : undefined,
+                requestKey: typeof body.requestKey === "string" ? `manual-plan:${body.requestKey.slice(0, 100)}:${performanceTag}` : undefined,
             });
             const result = await db.transaction(async tx => {
             const [updated] = await tx.update(agentConfigurations, eq("workspaceId", ctx.workspace.id), {
@@ -146,8 +157,9 @@ export async function POST(req: Request) {
                 workspaceId: ctx.workspace.id,
                 userId: ctx.user.id,
                 type: "agent_action",
-                title: `Agent proposal ${decision}`,
-                message: `'${item.title}' was ${decision} by ${ctx.user.name}.`,
+                ...notificationFields(decision === "approved"
+                    ? { titleKey: "notify.agent.approvedTitle", messageKey: "notify.agent.approvedMessage", values: { item: item.title, name: ctx.user.name } }
+                    : { titleKey: "notify.agent.rejectedTitle", messageKey: "notify.agent.rejectedMessage", values: { item: item.title, name: ctx.user.name } }),
                 actionHref: "/app/agent",
             });
             await db.insert(auditLogs, {

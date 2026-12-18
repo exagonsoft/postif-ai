@@ -1,14 +1,17 @@
-import nodemailer from "nodemailer";
 import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { accountEmailLimits, accountTokens } from "@/db/account-schema";
 import { generateSessionToken, hashPassword, hashToken } from "./crypto";
 import { WorkflowError } from "./post-policy";
+import { mailReadiness, renderMail, sendMail } from "./mailer";
+import { grantTrialCredits } from "./trial-credits";
+import { translate } from "@/i18n/config";
+import { DEFAULT_LOCALE, type Locale } from "@/i18n/locale";
 
 type Purpose = "verify_email" | "reset_password";
 
-export async function requestAccountEmail(email: string, purpose: Purpose) {
-  if (!process.env.SMTP_URL || !process.env.MAIL_FROM) throw new WorkflowError("Account email is unavailable until SMTP is configured.", 503);
+export async function requestAccountEmail(email: string, purpose: Purpose, locale: Locale = DEFAULT_LOCALE) {
+  if (!mailReadiness()) throw new WorkflowError("Account email is unavailable until SMTP is configured.", 503);
   const [user] = await db.find(users, { email });
   if (!user || (purpose === "verify_email" && user.emailVerified)) return;
   const rawToken = generateSessionToken();
@@ -24,26 +27,36 @@ export async function requestAccountEmail(email: string, purpose: Purpose) {
   });
   const url = new URL(purpose === "reset_password" ? "/reset-password" : "/verify-email", process.env.APP_URL);
   url.hash = `token=${rawToken}`;
-  const smtp = new URL(process.env.SMTP_URL);
-  const transport = nodemailer.createTransport({
-    host: smtp.hostname, port: Number(smtp.port || (smtp.protocol === "smtps:" ? 465 : 587)),
-    secure: smtp.protocol === "smtps:", requireTLS: true,
-    auth: smtp.username ? { user: decodeURIComponent(smtp.username), pass: decodeURIComponent(smtp.password) } : undefined,
-    connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 10000,
+  const t = (key: string) => translate(locale, key);
+  const kind = purpose === "reset_password" ? "reset" : "verify";
+  const body = renderMail({
+    heading: t(`email.${kind}.heading`), paragraphs: [t(`email.${kind}.body`)],
+    actionLabel: t(`email.${kind}.action`), actionUrl: url.href, footer: t("email.footer.ignore"),
   });
   try {
-    await transport.sendMail({
-      from: process.env.MAIL_FROM, to: email,
-      subject: purpose === "reset_password" ? "Reset your POSTIF-AI password" : "Verify your POSTIF-AI email",
-      text: `Open this one-use link to ${purpose === "reset_password" ? "reset your password" : "verify your email"}:\n\n${url.href}\n\nIf you did not request this, ignore this email.`,
-    });
-  } catch {
+    await sendMail({ to: email, subject: t(`email.${kind}.subject`), ...body });
+  } catch (error) {
     await db.remove(accountTokens, { tokenHash });
-    console.error("Account email delivery failed", { purpose });
+    // SMTP replies (e.g. "554 Message rejected: Email address is not verified") never contain credentials.
+    const smtp = error as { code?: string; responseCode?: number; response?: string };
+    console.error("Account email delivery failed", { purpose, code: smtp?.code, responseCode: smtp?.responseCode, response: smtp?.response?.slice(0, 300) });
     throw new WorkflowError("Account email could not be delivered. Try again later.", 503);
-  } finally {
-    transport.close();
   }
+}
+
+/** Best-effort invitation notice. The invitee still has to sign in with this address and verify it to accept. */
+export async function sendInvitationEmail(input: { to: string; inviterName: string; workspaceName: string; role: string; locale?: Locale }) {
+  if (!mailReadiness()) return false;
+  const locale = input.locale ?? DEFAULT_LOCALE;
+  const values = { inviter: input.inviterName, workspace: input.workspaceName, role: translate(locale, `customer.status.${input.role}`), email: input.to };
+  const t = (key: string) => translate(locale, key, values);
+  const url = new URL("/login?next=/app/workspaces", process.env.APP_URL);
+  await sendMail({
+    to: input.to, subject: t("email.invite.subject"),
+    ...renderMail({ heading: t("email.invite.heading"), paragraphs: [t("email.invite.body"), t("email.invite.steps")],
+      actionLabel: t("email.invite.action"), actionUrl: url.href, footer: t("email.invite.footer") }),
+  });
+  return true;
 }
 
 export async function completeAccountAction(rawToken: string, purpose: Purpose, password?: string) {
@@ -56,10 +69,12 @@ export async function completeAccountAction(rawToken: string, purpose: Purpose, 
     await tx.find(users, { id: token.userId }, { lock: true });
     if (passwordHash) {
       await tx.update(users, { id: token.userId }, { passwordHash, emailVerified: true });
+      await grantTrialCredits(tx, token.userId, "account-verification");
       await tx.remove(sessions, { userId: token.userId });
       await tx.remove(accountTokens, { userId: token.userId });
     } else {
       await tx.update(users, { id: token.userId }, { emailVerified: true });
+      await grantTrialCredits(tx, token.userId, "account-verification");
       await tx.remove(accountTokens, { tokenHash: token.tokenHash });
     }
     return { ok: true };

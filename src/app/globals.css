@@ -1,5 +1,20 @@
 @import "tailwindcss";
 
+@layer base {
+  :where(
+    a[href], area[href], button, select, summary,
+    input:is([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="file"], [type="color"], [type="range"]),
+    [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="tab"],
+    label:has(input:is([type="checkbox"], [type="radio"], [type="file"]):enabled)
+  ):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :where(a[href], area[href], button, select, input, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="tab"]):is(:disabled, [aria-disabled="true"]) {
+    cursor: not-allowed;
+  }
+}
+
 :root,
 [data-theme="dark"] {
   --bg-canvas: #060913;
@@ -13,20 +28,60 @@
   --text-muted: #64748b;
   --accent-violet: #7c3aed;
   --accent-cyan: #06b6d4;
+  /* Chart series (validated for colour-vision deficiency on this surface); one fixed slot per network. */
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  --chart-grid: rgba(148, 163, 184, 0.14);
 }
 
 [data-theme="light"] {
-  --bg-canvas: #f8fafc;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  --chart-grid: rgba(15, 23, 42, 0.08);
+  --bg-canvas: #f4f6fb;
   --bg-surface: #ffffff;
   --bg-elevated: #f1f5f9;
   --bg-glass: rgba(255, 255, 255, 0.85);
-  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-subtle: rgba(15, 23, 42, 0.12);
   --border-strong: rgba(124, 58, 237, 0.35);
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #5a6a7e;
   --accent-violet: #6d28d9;
   --accent-cyan: #0891b2;
+
+  /*
+   * The interface is designed dark-first: accent text uses the pale 200-400 shades, which read well on
+   * near-black but fall to 1.2-2.7:1 contrast on white. In light mode those shades resolve to the dark
+   * end of the same hue (400 -> 700, 200/300 -> 800), so every utility (text-cyan-400, border-violet-400,
+   * gradient stops...) stays on-brand and passes WCAG AA without a light variant on each class.
+   * Greys are deliberately not remapped: text-slate-300 sits on dark bg-slate-800 chips in both themes.
+   */
+  --color-cyan-200: oklch(45% 0.085 224.283);
+  --color-cyan-300: oklch(45% 0.085 224.283);
+  --color-cyan-400: oklch(52% 0.105 223.128);
+  --color-violet-200: oklch(43.2% 0.232 292.759);
+  --color-violet-300: oklch(43.2% 0.232 292.759);
+  --color-violet-400: oklch(49.1% 0.27 292.581);
+  --color-indigo-300: oklch(39.8% 0.195 277.366);
+  --color-indigo-400: oklch(45.7% 0.24 277.023);
+  --color-amber-300: oklch(47.3% 0.137 46.201);
+  --color-amber-400: oklch(55.5% 0.163 48.998);
+  --color-emerald-300: oklch(43.2% 0.095 166.913);
+  --color-emerald-400: oklch(50.8% 0.118 165.612);
+  --color-rose-300: oklch(45.5% 0.188 13.697);
+  --color-rose-400: oklch(51.4% 0.222 16.935);
+  --color-red-300: oklch(44.4% 0.177 26.899);
+  --color-red-400: oklch(50.5% 0.213 27.518);
+}
+
+/* Light surfaces need depth from shadow, not just a hairline border, or white cards dissolve into the canvas. */
+[data-theme="light"] .surface-card {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 4px 12px -4px rgb(15 23 42 / 0.08);
+}
+
+[data-theme="light"] .glass-panel {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
 }
 
 body {

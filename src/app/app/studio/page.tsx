@@ -1,9 +1,13 @@
+import { parseBrandIntelligence } from "@/lib/brand-intelligence";
 import { getServerI18n } from "@/i18n/server";
 import React from "react";
 import { redirect } from "next/navigation";
 import { getAuthContext } from "@/lib/auth";
 import { ContentStudioClient } from "@/components/ContentStudioClient";
 import { getWorkspacePublishing } from "@/lib/workspace-publishing";
+import { videoGenerationAvailable } from "@/lib/media-generation";
+import { db } from "@/db";
+import { posts } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +19,9 @@ export default async function AIContentStudioPage() {
     redirect("/login");
   }
 
-  const { isTeamWorkspace } = await getWorkspacePublishing(ctx.workspace.id);
+  // A media generation keeps running when the page is reloaded or left: the Studio picks it up again and finishes it.
+  const [{ isTeamWorkspace }, videoGeneration, [pending]] = await Promise.all([getWorkspacePublishing(ctx.workspace.id), videoGenerationAvailable(ctx.workspace.id),
+    db.find(posts, { workspaceId: ctx.workspace.id, status: "waiting_media", mediaDraft: true, automaticMediaId: { $ne: null } }, { sort: { id: -1 }, limit: 1 })]);
   return (
     <div className="space-y-6">
       <div>
@@ -31,12 +37,16 @@ export default async function AIContentStudioPage() {
         key={`${ctx.workspace.id}-${isTeamWorkspace}`}
         isTeamWorkspace={isTeamWorkspace}
         memberRole={ctx.memberRole}
+        videoGeneration={videoGeneration}
+        videoNeedsPaidPlan={ctx.workspace.planSlug === "free"}
+        pendingMediaDraft={pending?.automaticMediaId ? { postId: pending.id, assetId: pending.automaticMediaId, title: pending.title } : null}
         brands={ctx.brands.map((b) => ({
           id: b.id,
           name: b.name,
           tone: b.tone,
           targetAudience: b.targetAudience,
           suggestedHashtags: b.suggestedHashtags,
+          offerings: b.intelligence ? parseBrandIntelligence(b.intelligence).offerings.map(item => ({ id: item.id, name: item.name })) : [],
         }))}
         defaultBrandId={ctx.activeBrand?.id || ctx.brands[0]?.id || 1}
       />

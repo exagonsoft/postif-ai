@@ -6,7 +6,7 @@ import { getAuthContext } from "@/lib/auth";
 import { isWorkerAuthorized } from "@/lib/worker-auth";
 import { mediaGenerationReadiness } from "@/lib/media-generation";
 import { notificationReadiness } from "@/lib/notification-service";
-import { getBillingReadiness } from "@/lib/paypal";
+import { getCheckoutReadiness } from "@/lib/payments/settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
         phases: phases.map(phase => ({ phase: phase.phase, status: phase.status,
           startedAt: phase.startedAt, heartbeatAt: phase.heartbeatAt, completedAt: phase.completedAt,
           interrupted: phase.status === "running" && Date.now() - phase.heartbeatAt.getTime() > 45000 })),
-        readiness: { media: mediaGenerationReadiness(), notifications: notificationReadiness(), billing: getBillingReadiness(),
+        readiness: { media: mediaGenerationReadiness(), notifications: notificationReadiness(), billing: await getCheckoutReadiness(),
           scheduler: "External authenticated HTTP trigger must be configured separately; no scheduler is deployed automatically." },
       }, { headers });
     }

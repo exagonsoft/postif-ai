@@ -59,7 +59,7 @@ export function PayPalCatalogBrowser({ catalog }: { catalog: AdminCatalog }) {
   }
   return <section aria-label={t("admin.paypal.label")} className="elevated-card rounded-2xl p-4">
     <details>
-    <summary className="cursor-pointer py-2 text-lg font-bold">{t("admin.paypal.title", { environment: catalog.environment })}</summary>
+    <summary className="cursor-pointer py-2 font-bold">{t("admin.paypal.title", { environment: catalog.environment })}</summary>
     <div className="space-y-4 pt-3">
     <p className="text-sm text-[var(--text-secondary)]">{t("admin.paypal.help")}</p>
     <div className="flex flex-wrap gap-3">

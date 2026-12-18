@@ -3,7 +3,6 @@ import React from "react";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { campaigns, posts } from "@/db/schema";
-import { eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { CampaignsClient } from "@/components/CampaignsClient";
 export const dynamic = "force-dynamic";
@@ -14,10 +13,15 @@ export default async function CampaignsPage() {
     if (!ctx || !ctx.workspace) {
         redirect("/login");
     }
-    const [wsCampaigns, wsPosts] = await Promise.all([
+    // Only per-campaign post counts are needed, so group in MongoDB instead of loading every post.
+    const [wsCampaigns, postCounts] = await Promise.all([
         db.find(campaigns, { workspaceId: ctx.workspace.id, isSampleData: { $ne: true } }, { sort: { createdAt: -1 } }),
-        db.find(posts, eq("workspaceId", ctx.workspace.id), {}),
+        db.aggregate<{ _id: number; count: number }>(posts, [
+            { $match: { workspaceId: ctx.workspace.id, campaignId: { $ne: null } } },
+            { $group: { _id: "$campaignId", count: { $sum: 1 } } },
+        ]),
     ]);
+    const linkedPosts = new Map(postCounts.map(row => [row._id, row.count]));
     return (<div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -42,7 +46,7 @@ export default async function CampaignsPage() {
             contentThemes: c.contentThemes,
             weeklyCadence: c.weeklyCadence,
             isSampleData: c.isSampleData,
-            linkedPostCount: wsPosts.filter((p) => p.campaignId === c.id).length,
+            linkedPostCount: linkedPosts.get(c.id) ?? 0,
         }))}/>
     </div>);
 }

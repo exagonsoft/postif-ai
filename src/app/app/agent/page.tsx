@@ -6,6 +6,7 @@ import { agentConfigurations, agentActions } from "@/db/schema";
 import { eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { AgentWorkspaceClient } from "@/components/AgentWorkspaceClient";
+import { getWorkspaceEntitlements } from "@/lib/entitlements";
 export const dynamic = "force-dynamic";
 export default async function AIMarketingAgentPage() {
   const { t } = await getServerI18n();
@@ -14,9 +15,10 @@ export default async function AIMarketingAgentPage() {
     if (!ctx || !ctx.workspace) {
         redirect("/login");
     }
-    const [[config], actions] = await Promise.all([
+    const [[config], actions, entitlements] = await Promise.all([
         db.find(agentConfigurations, eq("workspaceId", ctx.workspace.id), {}),
         db.find(agentActions, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } }),
+        getWorkspaceEntitlements(ctx.workspace.id),
     ]);
     return (<div className="space-y-6">
       <div>
@@ -28,7 +30,7 @@ export default async function AIMarketingAgentPage() {
         </p>
       </div>
 
-      <AgentWorkspaceClient config={{
+      <AgentWorkspaceClient planningIncluded={entitlements.features.planning} config={{
             id: config?.id || 0,
             mode: config?.mode || "manual",
             isPaused: config?.isPaused ?? false,

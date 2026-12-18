@@ -10,6 +10,11 @@ import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { act, cloneElement, createElement, isValidElement } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
+// Route handlers run here outside a Next.js request, where after() throws. Keep account emails off so the
+// result never depends on mail settings present in the build environment (Amplify injects SMTP_URL).
+delete process.env.SMTP_URL;
+delete process.env.MAIL_FROM;
+
 import { PassThrough, Writable } from "node:stream";
 import { createOperatorPrompts } from "./operator-prompts.mjs";
 
@@ -77,10 +82,11 @@ const { BillingCatalogAdmin } = await import("../src/components/BillingCatalogAd
 const { CatalogBlockControls } = await import("../src/components/CatalogBlockControls.tsx");
 const { BillingClient } = await import("../src/components/BillingClient.tsx");
 const { SUBSCRIPTION_PLANS } = await import("../src/lib/plans.ts");
+const { translations } = await import("../src/i18n/config.ts");
 const { AppLanguageProvider } = await import("../src/i18n/provider.tsx");
 const { translate } = await import("../src/i18n/config.ts");
 function renderToStaticMarkup(element) {
-  return renderMarkup(createElement(AppLanguageProvider, { initialLocale: "en" }, element));
+  return renderMarkup(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, element));
 }
 async function resolveServerElements(element) {
   if (Array.isArray(element)) return Promise.all(element.map(resolveServerElements));
@@ -109,7 +115,7 @@ for (const scenario of ["busy-then-success", "always-busy", "binding-conflict"])
     globalThis.__adminToasts = [];
     const root = createRoot(dom.window.document.getElementById("root"));
     try {
-      await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en" }, createElement(BillingClient, {
+      await act(async () => root.render(createElement(AppLanguageProvider, { initialLocale: "en", initialMessages: translations["en"] }, createElement(BillingClient, {
         plans: [], currentPlanSlug: "free", currentPlanVersionId: null, billingCycle: "monthly", aiBillingMode: "byok",
         creditsBalance: 0, creditsAllowance: 0, keyLast4: null, keyValidated: false, preferredModel: "gpt-4o-mini", usageRecords: [],
         subscription: { status: "APPROVAL_PENDING", paidThrough: null, cancelAtPeriodEnd: false, hasCustomer: true,
@@ -227,7 +233,7 @@ test("catalog groups forms, plans, records and history into native disclosure bl
   assert.ok(html.indexOf(">Expand all</button>") < firstDisclosure, "Bulk controls must stay visible when every block is collapsed.");
   assert.ok(html.indexOf(">Collapse all</button>") < firstDisclosure);
   assert.match(html, /aria-label="Catalog block visibility"/);
-  for (const summary of ["Catalog status, connection and help", "Subscription plans (1)", "MongoDB / PayPal records", "Version history and saved PayPal IDs", "Create a MongoDB plan draft", "Manage local product drafts", "Existing PayPal sandbox products and plans"]) {
+  for (const summary of ["Status and connection", "Plans (1)", "MongoDB / PayPal records", "Version history and saved PayPal IDs", "New plan", "Products", "PayPal sandbox catalog"]) {
     assert.ok([...html.matchAll(/<summary\b[^>]*>([\s\S]*?)<\/summary>/g)].some(([, content]) => content.includes(summary)), `${summary} must be independently collapsible`);
   }
   assert.match(html, /<article[^>]*aria-label="Starter BYOK plan"[^>]*><details><summary/);
@@ -444,7 +450,7 @@ test("workspace-free operator login uses a real authenticated session and the pl
   const shell = await applicationLayout({ children: "Operator content" });
   assert.equal(shell.type, PlatformAdminShell);
   const html = renderToStaticMarkup(shell);
-  assert.match(html, /Platform Admin Console/);
+  assert.match(html, />Admin<\/span>/);
   assert.doesNotMatch(html, /workspace selector|branding onboarding|credits/i);
   assert.equal(rows(workspaces).length, 0);
   assert.ok(!reads.includes("notifications") && !reads.includes("posts"));

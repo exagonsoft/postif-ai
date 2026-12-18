@@ -15,7 +15,6 @@ export default function RegisterPage() {
   const { toast } = useToast();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [workspaceName, setWorkspaceName] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -30,7 +29,6 @@ export default function RegisterPage() {
           action: "register",
           name,
           email,
-          workspaceName,
           password,
         }),
       });
@@ -77,17 +75,6 @@ export default function RegisterPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder={t("public.register.text09")}
-              className="elevated-card mt-1.5 w-full rounded-xl px-4 py-2.5 text-sm focus:border-violet-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">{t("public.register.text10")}</label>
-            <input
-              required
-              value={workspaceName}
-              onChange={(e) => setWorkspaceName(e.target.value)}
-              placeholder={t("public.register.text11")}
               className="elevated-card mt-1.5 w-full rounded-xl px-4 py-2.5 text-sm focus:border-violet-500 focus:outline-none"
             />
           </div>

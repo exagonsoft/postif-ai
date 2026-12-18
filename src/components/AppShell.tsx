@@ -22,6 +22,7 @@ import {
   Bot,
   Image as ImageIcon,
   BarChart3,
+  MessageSquareText,
   Building2,
   CreditCard,
   Settings,
@@ -37,6 +38,8 @@ import {
   Cpu,
   KeyRound,
   CheckCheck,
+  CircleHelp,
+  Fingerprint,
 } from "lucide-react";
 
 interface NotificationDTO {
@@ -82,11 +85,14 @@ const NAV_ITEMS = [
   { href: "/app/campaigns", label: "campaigns", icon: Megaphone },
   { href: "/app/social", label: "social", icon: Share2 },
   { href: "/app/agent", label: "agent", icon: Bot },
+  { href: "/app/conversations", label: "conversations", icon: MessageSquareText },
   { href: "/app/media", label: "media", icon: ImageIcon },
   { href: "/app/analytics", label: "analytics", icon: BarChart3 },
+  { href: "/app/brand", label: "brand", icon: Fingerprint },
   { href: "/app/workspaces", label: "workspaces", icon: Building2 },
   { href: "/app/billing", label: "billing", icon: CreditCard },
   { href: "/app/settings", label: "settings", icon: Settings },
+  { href: "/app/help", label: "help", icon: CircleHelp },
 ];
 
 export function AppShell({

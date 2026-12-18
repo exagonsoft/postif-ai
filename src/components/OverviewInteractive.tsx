@@ -18,6 +18,10 @@ import {
   Bot,
   Megaphone,
   Share2,
+  CalendarClock,
+  FileText,
+  Image as ImageIcon,
+  BarChart3,
   ArrowUpRight,
   CheckCircle2,
   Clock,
@@ -83,6 +87,7 @@ export function OverviewInteractive({
     platformFilter === "all"
       ? metrics
       : metrics.filter((m) => m.platform === platformFilter);
+  const chartPlatforms = [...new Set(metrics.map((metric) => metric.platform))].sort();
 
   const maxImp = Math.max(1000, ...filteredMetrics.map((m) => m.impressions));
 
@@ -208,6 +213,66 @@ export function OverviewInteractive({
             </Link>
           </HoverLiftCard>
         </StaggerItem>
+
+        <StaggerItem>
+          <HoverLiftCard>
+            <Link href="/app/posts" className="surface-card group flex items-center justify-between rounded-2xl p-4 transition-colors hover:border-cyan-500/50">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-cyan-500/15 p-2.5 text-cyan-400"><FileText className="h-5 w-5" /></div>
+                <div>
+                  <div className="text-sm font-extrabold">{t("common.nav.posts")}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">{t("customer.dashboard.quick.posts")}</div>
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[var(--text-muted)]" />
+            </Link>
+          </HoverLiftCard>
+        </StaggerItem>
+
+        <StaggerItem>
+          <HoverLiftCard>
+            <Link href="/app/calendar" className="surface-card group flex items-center justify-between rounded-2xl p-4 transition-colors hover:border-violet-500/50">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-violet-500/15 p-2.5 text-violet-400"><CalendarClock className="h-5 w-5" /></div>
+                <div>
+                  <div className="text-sm font-extrabold">{t("common.nav.calendar")}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">{t("customer.dashboard.quick.calendar")}</div>
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[var(--text-muted)]" />
+            </Link>
+          </HoverLiftCard>
+        </StaggerItem>
+
+        <StaggerItem>
+          <HoverLiftCard>
+            <Link href="/app/media" className="surface-card group flex items-center justify-between rounded-2xl p-4 transition-colors hover:border-amber-500/50">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-amber-500/15 p-2.5 text-amber-400"><ImageIcon className="h-5 w-5" /></div>
+                <div>
+                  <div className="text-sm font-extrabold">{t("common.nav.media")}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">{t("customer.dashboard.quick.media")}</div>
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[var(--text-muted)]" />
+            </Link>
+          </HoverLiftCard>
+        </StaggerItem>
+
+        <StaggerItem>
+          <HoverLiftCard>
+            <Link href="/app/analytics" className="surface-card group flex items-center justify-between rounded-2xl p-4 transition-colors hover:border-emerald-500/50">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-emerald-500/15 p-2.5 text-emerald-400"><BarChart3 className="h-5 w-5" /></div>
+                <div>
+                  <div className="text-sm font-extrabold">{t("common.nav.analytics")}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">{t("customer.dashboard.quick.analytics")}</div>
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[var(--text-muted)]" />
+            </Link>
+          </HoverLiftCard>
+        </StaggerItem>
       </StaggerContainer>
 
       {/* Interactive Engagement & Audience Growth Chart + AI Agent Status */}
@@ -229,7 +294,7 @@ export function OverviewInteractive({
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              {["all", "linkedin", "x", "instagram", "tiktok"].map((plat) => {
+              {["all", ...chartPlatforms].map((plat) => {
                 const isSelected = platformFilter === plat;
                 return (
                   <button
@@ -257,7 +322,11 @@ export function OverviewInteractive({
           {/* Interactive Animated Bar Chart */}
           <div className="mt-6">
             <div className="grid h-52 grid-cols-5 items-end gap-3 border-b border-[var(--border-subtle)] pb-3 sm:grid-cols-10">
-              {filteredMetrics.map((m, idx) => {
+              {filteredMetrics.length === 0 ? (
+                <p className="col-span-full self-center text-center text-xs text-[var(--text-muted)]">
+                  {t("customer.dashboard.noTrend")}
+                </p>
+              ) : filteredMetrics.map((m, idx) => {
                 const heightPct = Math.max(14, Math.round((m.impressions / maxImp) * 100));
                 const engPct = Math.max(8, Math.round(((m.engagements * 12) / maxImp) * 100));
                 return (
@@ -336,19 +405,13 @@ export function OverviewInteractive({
               </span>
             </div>
 
-            <div className="elevated-card mt-4 rounded-2xl p-4">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-violet-400">
-                {t("customer.text.519")}
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-primary)]">
-                {t("customer.text.520")}{" "} <strong>{t("customer.text.521")}</strong> {t("customer.text.522")}
-              </p>
-            </div>
-
             <div className="mt-4 space-y-2.5">
               <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
                 {t("customer.text.523")}
               </div>
+              {agentActions.length === 0 && (
+                <p className="elevated-card rounded-xl p-3 text-xs text-[var(--text-secondary)]">{t("customer.agentEmpty")}</p>
+              )}
               {agentActions.slice(0, 3).map((act) => (
                 <motion.div
                   key={act.id}

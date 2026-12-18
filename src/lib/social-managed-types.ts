@@ -2,10 +2,11 @@ import type { SocialPlatform } from "./social-adapters";
 
 export interface ManagedProviderAvailability {
   platform: SocialPlatform;
-  status: "available" | "not_configured" | "approval_required";
+  status: "available" | "not_configured";
   analyticsAvailable: boolean;
   organizationsAvailable: boolean;
   publicPostingAvailable: boolean;
+  facebookBusinessLogin?: boolean;
 }
 
 export interface ManagedSocialDestination {
@@ -14,6 +15,8 @@ export interface ManagedSocialDestination {
   handle: string;
   accountType: string;
   permissions: string[];
+  requestedPermissions?: string[];
+  unknownPermissions?: string[];
   privacyLevels?: string[];
 }
 

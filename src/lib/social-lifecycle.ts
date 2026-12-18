@@ -11,7 +11,17 @@ import type { SocialPlatform } from "./social-adapters";
 import { readExtendedSocialAnalytics } from "./social-analytics-provider";
 
 type Options = { deadline?: number; limit?: number; workspaceId?: number; accountId?: number };
-type Result = { processed: number; failed: number; skipped: number };
+/** failed counts every account not processed; actionNeeded is the subset only the customer can fix. */
+type Result = { processed: number; failed: number; skipped: number; actionNeeded: number };
+
+/**
+ * A provider 4xx (expired or revoked token, withdrawn permission, account outside the plan) is the customer's
+ * to fix and is shown on their account. 408/429, 5xx, network and unexpected errors are platform or provider
+ * failures that operators must hear about.
+ */
+export function needsCustomerAction(error: unknown) {
+  return error instanceof SocialProviderError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
 export async function assertSocialConnectCapacity(workspaceId: number, accountId: number | undefined, connection = db) {
   const [workspace] = await connection.find(workspaces, { id: workspaceId }, { lock: true });
   if (!workspace) throw new SocialProviderError("Workspace not found.", 404);
@@ -19,7 +29,7 @@ export async function assertSocialConnectCapacity(workspaceId: number, accountId
   const connected = await connection.find(socialAccounts, { workspaceId, status: "connected" });
   if (!connected.some(account => account.id === accountId) && connected.length >= plan.maxChannels) throw new SocialProviderError("Your plan's connected-channel limit has been reached.", 403);
 }
-async function credentialsFor(account: SocialAccountsDocument) {
+export async function credentialsFor(account: SocialAccountsDocument) {
   const [stored] = await db.find(socialCredentials, { workspaceId: account.workspaceId, socialAccountId: account.id });
   const value = stored && decryptSecret(stored.encryptedCredentials);
   if (!value) throw new SocialProviderError("Reconnect this account with your own provider credentials.", 422);
@@ -36,6 +46,7 @@ async function renew(account: SocialAccountsDocument, deadline: number) {
   });
   if (account.status === "connected" && !(await eligible(account))) throw new SocialProviderError("This channel is outside your plan's oldest connected-channel allowance.", 403);
   const { stored, credentials } = await credentialsFor(account);
+  if (account.platform === "instagram" && credentials.instagramLogin === "unified") throw new SocialProviderError("Instagram Unified Login system-user tokens cannot use the Instagram Login refresh grant. Reauthorize if this token expires or is revoked.", 422);
   if (credentials.oauthMode === "managed") resolveSocialOAuthClient(account.platform as SocialPlatform, credentials);
   let updated: CustomerCredentials;
   if (account.platform === "instagram" || account.platform === "threads") {
@@ -50,6 +61,10 @@ async function renew(account: SocialAccountsDocument, deadline: number) {
     if (account.platform === "facebook") throw new SocialProviderError("Facebook Page tokens do not support a generic refresh grant. Reissue using your own Meta app.", 422);
     updated = await exchangeSocialToken(account.platform as SocialPlatform, credentials, { refresh: true }, deadline);
   }
+  const tiktokScopes = account.platform === "tiktok" && credentials.oauthMode === "managed" ? updated.grantedScopes : undefined;
+  const tiktokNeedsReview = account.platform === "tiktok" && credentials.oauthMode === "managed" &&
+    (!tiktokScopes?.includes("user.info.basic") || !tiktokScopes.some(scope => scope === "video.publish" || scope === "video.upload"));
+  const tiktokPermissions = account.platform === "tiktok" && credentials.oauthMode === "managed" ? { permissions: tiktokScopes ?? [] } : {};
   // The refresh grant is account-bound. Preserve all publishing declarations and the configured API version.
   await db.transaction(async tx => {
     const [current] = await tx.find(socialAccounts, { id: account.id, workspaceId: account.workspaceId }, { lock: true });
@@ -60,12 +75,16 @@ async function renew(account: SocialAccountsDocument, deadline: number) {
     try { await assertSocialConnectCapacity(account.workspaceId, current.id, tx); }
     catch (error) {
       if (!(error instanceof SocialProviderError) || error.status !== 403) throw error;
-      await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { lastError: "Credentials renewed; channel remains inactive because the plan channel limit is reached." });
+      await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { ...tiktokPermissions, lastError: "Credentials renewed; channel remains inactive because the plan channel limit is reached." });
       return;
     }
-    await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { status: "connected", lastError: null, lastSyncAt: new Date() });
+    await tx.update(socialAccounts, { id: current.id, workspaceId: account.workspaceId }, { ...tiktokPermissions,
+      status: tiktokNeedsReview ? "needs_review" : "connected",
+      lastError: tiktokNeedsReview ? "TikTok did not confirm the required permissions. Reconnect this account." : null, lastSyncAt: new Date() });
   });
-  await saveStatus(account, { renewalStatus: "renewed", renewalMessage: null, renewAfter: new Date(Date.now() + 3600000) });
+  await saveStatus(account, { renewalStatus: tiktokNeedsReview ? "action_needed" : "renewed",
+    renewalMessage: tiktokNeedsReview ? "TikTok rotated the token but did not confirm the required permissions. Reconnect this account." : null,
+    renewAfter: new Date(Date.now() + 3600000) });
 }
 async function eligible(account: SocialAccountsDocument) {
   const { plan } = await getWorkspaceEntitlements(account.workspaceId);
@@ -75,7 +94,7 @@ async function eligible(account: SocialAccountsDocument) {
 async function run(kind: "renew" | "analytics", options: Options): Promise<Result> {
   const deadline = Math.min(options.deadline ?? Date.now() + 20000, Date.now() + 55000);
   const limit = Math.max(1, Math.min(options.limit ?? 5, 25));
-  const result: Result = { processed: 0, failed: 0, skipped: 0 };
+  const result: Result = { processed: 0, failed: 0, skipped: 0, actionNeeded: 0 };
   const deferred = options.accountId ? [] : await db.find(socialLifecycleStatuses, { [kind === "renew" ? "renewAfter" : "syncAfter"]: { $gt: new Date() }, ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}) }, { projection: { socialAccountId: 1 } });
   const accounts = await db.find(socialAccounts, { status: { $in: ["connected", "needs_review"] }, ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}), id: options.accountId ?? { $nin: deferred.map(state => state.socialAccountId) } }, { sort: { lastSyncAt: 1, id: 1 }, limit: 100 });
   for (const account of accounts) {
@@ -132,6 +151,7 @@ async function run(kind: "renew" | "analytics", options: Options): Promise<Resul
           if (current?.expiresAt && current.expiresAt.getTime() <= Date.now()) await db.update(socialAccounts, { id: account.id, workspaceId: account.workspaceId, status: { $ne: "disconnected" } }, { status: "needs_review", lastError: message });
         } else await saveStatus(account, { analyticsStatus: error instanceof SocialProviderError && error.status === 422 ? "unavailable" : "failed", analyticsMessage: message, syncAfter: new Date(Date.now() + 3600000) });
         result.failed++;
+        if (needsCustomerAction(error)) result.actionNeeded++;
       }
       return true;
     }, false);

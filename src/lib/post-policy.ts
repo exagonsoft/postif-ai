@@ -1,5 +1,6 @@
 export class WorkflowError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  status: number;
+  constructor(message: string, status = 400) { super(message); this.status = status; }
 }
 
 export function canApprove(role: string) {
@@ -33,7 +34,7 @@ export function resolvePostState(input: {
   if (requested === "cancelled") return { status: "cancelled", approved: false, scheduledAt };
   if (requested === "draft") return { status: "draft", approved: false, scheduledAt };
   if (requested === "pending_approval") return { status: "pending_approval", approved: false, scheduledAt };
-  if (requested === "published") scheduledAt = now; // Publish now means enqueue, never fabricate success.
+  if (requested === "published") return { status: "scheduled", approved, scheduledAt: now };
   if (!scheduledAt) throw new WorkflowError("Choose a date and time before scheduling.");
   if (requested === "scheduled" && scheduledAt <= now) throw new WorkflowError("Choose a future publishing time.");
   if ((requiresApproval && !approved) || (role === "editor" && !approved)) {
@@ -42,6 +43,6 @@ export function resolvePostState(input: {
   return { status: "scheduled", approved, scheduledAt };
 }
 
-export function isPublishable(post: { status: string; requiresApproval: boolean; approvedAt: Date | null }) {
-  return ["scheduled", "publishing"].includes(post.status) && (!post.requiresApproval || !!post.approvedAt);
+export function isPublishable(post: { status: string; requiresApproval: boolean; approvedAt: Date | null; deliveryMode?: string }) {
+  return ["scheduled", "publishing"].includes(post.status) && (post.deliveryMode === "immediate" || !post.requiresApproval || !!post.approvedAt);
 }

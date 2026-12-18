@@ -1,4 +1,5 @@
 import { defineCollection } from "./model";
+import type { CreditAllocation } from "../lib/ai-credit-wallet";
 
 const integer = { bsonType: ["int", "long", "double"], minimum: 0 };
 const text = { bsonType: "string" };
@@ -17,6 +18,7 @@ export interface AIRequest {
   id: number; key: string; workspaceId: number; userId: number | null;
   fingerprint: string; operation: string; billingMode: "managed" | "byok";
   model: string; credentialVersion: string; creditEpoch: string; credits: number; balance: number;
+  permanentAllocations?: CreditAllocation[];
   status: "reserved" | "sending" | "succeeded" | "refunded" | "uncertain";
   token: string; encryptedResult: string | null; tokens: number; usageRecordId: number;
   refundedAt: Date | null; refundedCredits: number;
@@ -31,15 +33,17 @@ export const aiRequests = model<AIRequest>("ai_requests", ["key"], () => ({
   token: text, encryptedResult: nullableText, tokens: integer, usageRecordId: integer,
   refundedAt: { bsonType: ["date", "null"] }, refundedCredits: integer, createdAt: date, updatedAt: date, error: nullableText,
 });
-aiRequests.indexes.push({ status: 1, updatedAt: 1 });
+aiRequests.indexes.push({ status: 1, updatedAt: 1 }, { workspaceId: 1, createdAt: -1 });
 
 export interface MediaReservation {
   id: number; assetId: number; workspaceId: number;
   billingMode: "managed" | "byok"; model: string; credentialVersion: string; creditEpoch: string;
+  permanentAllocations?: CreditAllocation[];
   transport: "legacy" | "openai_responses" | "openai_images" | "runway"; responseModel: string | null;
   usageRecordId: number | null;
   status: "reserved" | "succeeded" | "refunded"; credits: number; refundedCredits: number;
   lastCheckedAt: Date; nextCheckAt: Date; createdAt: Date;
+  studioKey?: string; studioFingerprint?: string; studioPostId?: number;
 }
 export const mediaReservations = model<MediaReservation>("media_reservations", ["assetId"], () => ({
   status: "reserved", transport: "legacy", responseModel: null, usageRecordId: null, refundedCredits: 0, lastCheckedAt: new Date(0), nextCheckAt: new Date(0), createdAt: new Date(),
@@ -75,6 +79,8 @@ export interface PlanningRun {
   id: number; key: string; workspaceId: number; brandId: number;
   periodStart: Date; status: string; cursor: number; total: number;
   createdAt: Date; updatedAt: Date; error: string | null;
+  /** Fixed when the run starts, so every pass sends the planner the same request (it is replayed by key). */
+  language?: string; performance?: unknown;
 }
 export const planningRuns = model<PlanningRun>("planning_runs", ["key"], () => ({
   status: "planning", cursor: 0, total: 0, createdAt: new Date(), updatedAt: new Date(), error: null,
@@ -85,6 +91,7 @@ planningRuns.indexes.push({ workspaceId: 1, createdAt: -1 });
 
 export interface WorkerNotice {
   id: number; key: string; workspaceId: number; type: string; title: string; message: string;
+  titleKey?: string | null; messageKey?: string | null; values?: Record<string, string> | null;
   actionHref: string; approversOnly: boolean; status: string; attempts: number; availableAt: Date;
 }
 export const workerNotices = model<WorkerNotice>("worker_notices", ["key"], () => ({
@@ -94,4 +101,31 @@ export const workerNotices = model<WorkerNotice>("worker_notices", ["key"], () =
 });
 workerNotices.indexes.push({ status: 1, availableAt: 1 });
 
-export const workerCollections = [aiRequests, mediaReservations, workerStates, planningSchedules, planningRuns, workerNotices];
+/**
+ * One row per distinct platform failure (source plus a stable key), counted while it repeats. Operators are emailed
+ * when it first opens and again at most every few hours while it keeps happening; resolving it closes the row and the
+ * next occurrence opens it again. Messages are sanitized summaries: never request bodies, tokens or customer content.
+ */
+export interface PlatformIncident {
+  id: number; key: string; source: string; message: string; status: "open" | "resolved";
+  count: number; firstAt: Date; lastAt: Date; lastAlertAt: Date | null; resolvedAt: Date | null; resolvedBy: string | null;
+}
+export const platformIncidents = model<PlatformIncident>("platform_incidents", ["key"], () => ({
+  status: "open", count: 0, firstAt: new Date(), lastAt: new Date(), lastAlertAt: null, resolvedAt: null, resolvedBy: null,
+}), { key: text, source: text, message: text, status: { enum: ["open", "resolved"] }, count: integer, firstAt: date, lastAt: date,
+  lastAlertAt: { bsonType: ["date", "null"] }, resolvedAt: { bsonType: ["date", "null"] }, resolvedBy: nullableText,
+}, false);
+platformIncidents.indexes.push({ status: 1, lastAt: -1 });
+
+
+/**
+ * The synthesized voice-over of a video, made while the video model is still rendering and used once when the clip
+ * is finished; then deleted. Kept apart from media assets so audio bytes never travel with asset listings.
+ */
+export interface MediaNarration {
+  id: number; workspaceId: number; assetId: number; status: "ready" | "failed"; audio: unknown; seconds: number; createdAt: Date;
+}
+export const mediaNarrations = model<MediaNarration>("media_narrations", ["assetId"], () => ({ seconds: 0, audio: null, createdAt: new Date() }),
+  { assetId: integer, status: { enum: ["ready", "failed"] }, seconds: { bsonType: ["int", "long", "double"], minimum: 0 }, createdAt: date });
+
+export const workerCollections = [aiRequests, mediaReservations, workerStates, planningSchedules, planningRuns, workerNotices, platformIncidents, mediaNarrations];

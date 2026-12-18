@@ -1,15 +1,22 @@
 import { db } from "@/db";
 import { users, workspaceMembers, workspaces, notifications, notificationPreferences, notificationDeliveries, pushSubscriptions } from "@/db/schema";
 import { and, eq, inArray, lte } from "@/db/filters";
-import nodemailer from "nodemailer";
+import { mailReadiness, renderMail, sendMail } from "./mailer";
 import * as webpush from "web-push";
 import { deadlineSignal, hasTime, type WorkerOptions } from "./worker-budget";
 import { workerNotices } from "@/db/worker-schema";
+import { localizeNotification, notificationActionLabel, notificationFields, type NotificationContent, type LocalizableNotification } from "./notification-text";
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-export async function queueWorkspaceNotification(tx: Transaction, key: string, workspaceId: number, type: string, title: string, message: string, actionHref: string, approversOnly = false) {
-    await tx.insert(workerNotices, { key, workspaceId, type, title, message, actionHref, approversOnly }, { ignoreDuplicates: true });
+export type { NotificationContent } from "./notification-text";
+export async function queueWorkspaceNotification(tx: Transaction, key: string, workspaceId: number, type: string, content: NotificationContent, actionHref: string, approversOnly = false) {
+    await tx.insert(workerNotices, { key, workspaceId, type, ...notificationFields(content), actionHref, approversOnly }, { ignoreDuplicates: true });
 }
-export async function notifyWorkspace(tx: Transaction, workspaceId: number, type: string, title: string, message: string, actionHref: string, approversOnly = false) {
+export async function notifyWorkspace(tx: Transaction, workspaceId: number, type: string, content: NotificationContent, actionHref: string, approversOnly = false) {
+    await fanOutNotification(tx, workspaceId, type, notificationFields(content), actionHref, approversOnly);
+}
+async function fanOutNotification(tx: Transaction, workspaceId: number, type: string, text: LocalizableNotification, actionHref: string, approversOnly: boolean) {
+    const { title, message, titleKey = null, messageKey = null, values = null } = text;
+    const stored = { title, message, titleKey, messageKey, values };
     const members = await tx.find(workspaceMembers, and(eq("workspaceId", workspaceId), eq("status", "active")), {});
     const [workspace] = await tx.find(workspaces, eq("id", workspaceId), {});
     const recipients = new Set(members.filter(m => !approversOnly || ["owner", "admin", "approver"].includes(m.role)).map(m => m.userId).filter((id): id is number => id !== null));
@@ -18,15 +25,15 @@ export async function notifyWorkspace(tx: Transaction, workspaceId: number, type
     for (const userId of recipients) {
         const [prefs] = await tx.find(notificationPreferences, eq("userId", userId), {});
         if (prefs?.onsite !== false)
-            await tx.insert(notifications, { workspaceId, userId, type, title, message, actionHref });
+            await tx.insert(notifications, { workspaceId, userId, type, ...stored, actionHref });
         for (const channel of ["email", "push"] as const)
             if (prefs?.[channel]) {
-                await tx.insert(notificationDeliveries, { userId, channel, title, message, actionHref });
+                await tx.insert(notificationDeliveries, { userId, channel, ...stored, actionHref });
             }
     }
 }
 export function notificationReadiness() {
-    return { email: !!(process.env.SMTP_URL && process.env.MAIL_FROM && process.env.APP_URL), push: !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT && process.env.APP_URL) };
+    return { email: mailReadiness(), push: !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT && process.env.APP_URL) };
 }
 export async function deliverNotifications({ deadline = Date.now() + 20000, limit = 5 }: WorkerOptions = {}) {
     return db.withLease("notification-delivery", async () => {
@@ -38,7 +45,7 @@ export async function deliverNotifications({ deadline = Date.now() + 20000, limi
             await db.transaction(async tx => {
                 const [current] = await tx.find(workerNotices, { id: notice.id, status: "queued" }, { lock: true });
                 if (!current) return;
-                await notifyWorkspace(tx, current.workspaceId, current.type, current.title, current.message, current.actionHref, current.approversOnly);
+                await fanOutNotification(tx, current.workspaceId, current.type, current, current.actionHref, current.approversOnly);
                 await tx.update(workerNotices, { id: current.id, status: "queued" }, { status: "completed" });
             });
         } catch {
@@ -69,27 +76,16 @@ export async function deliverNotifications({ deadline = Date.now() + 20000, limi
             let attempted = false;
             try {
                 const href = new URL(item.actionHref, process.env.APP_URL).toString();
+                const [user] = await tx.find(users, eq("id", item.userId), {});
+                if (!user)
+                    throw new Error("Recipient no longer exists.");
+                const { title, message } = localizeNotification(item, user.locale);
                 if (item.channel === "email") {
-                    const [user] = await tx.find(users, eq("id", item.userId), {});
-                    if (!user)
-                        throw new Error("Recipient no longer exists.");
-                    const smtp = new URL(process.env.SMTP_URL!);
-                    if (!["smtp:", "smtps:"].includes(smtp.protocol))
-                        throw new Error("Invalid SMTP URL.");
                     const timeout = Math.max(1, Math.min(10000, deadline - Date.now() - 500));
-                    const transport = nodemailer.createTransport({ host: smtp.hostname, port: Number(smtp.port || (smtp.protocol === "smtps:" ? 465 : 587)), secure: smtp.protocol === "smtps:", auth: smtp.username ? { user: decodeURIComponent(smtp.username), pass: decodeURIComponent(smtp.password) } : undefined, connectionTimeout: timeout, greetingTimeout: timeout, socketTimeout: timeout });
-                    let timer: ReturnType<typeof setTimeout> | undefined;
-                    try {
-                        attempted = true;
-                        await Promise.race([
-                            transport.sendMail({ from: process.env.MAIL_FROM, to: user.email, subject: item.title, text: `${item.message}\n\n${href}`, messageId: `<postif-notification-${item.id}@${new URL(process.env.APP_URL!).hostname}>` }),
-                            new Promise<never>((_, reject) => { timer = setTimeout(() => { transport.close(); reject(new Error("Notification deadline exceeded.")); }, timeout); }),
-                        ]);
-                    }
-                    finally {
-                        if (timer) clearTimeout(timer);
-                        transport.close();
-                    }
+                    attempted = true;
+                    await sendMail({ to: user.email, subject: title,
+                        ...renderMail({ heading: title, paragraphs: [message], actionLabel: notificationActionLabel(user.locale), actionUrl: href }),
+                        messageId: `<postif-notification-${item.id}@${new URL(process.env.APP_URL!).hostname}>` }, { connection: timeout, socket: timeout });
                 }
                 else {
                     webpush.setVapidDetails(process.env.VAPID_SUBJECT!, process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
@@ -100,7 +96,7 @@ export async function deliverNotifications({ deadline = Date.now() + 20000, limi
                         if (!hasTime(deadline, 500)) throw new Error("Push deadline exceeded.");
                         try {
                             attempted = true;
-                            const details = webpush.generateRequestDetails({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, JSON.stringify({ title: item.title, body: item.message, url: href, tag: `postif-${item.id}` }), { TTL: 86400 });
+                            const details = webpush.generateRequestDetails({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, JSON.stringify({ title, body: message, url: href, tag: `postif-${item.id}` }), { TTL: 86400 });
                             const response = await fetch(details.endpoint, { method: details.method,
                                 headers: Object.fromEntries(Object.entries(details.headers).map(([key, value]) => [key, String(value)])),
                                 body: new Uint8Array(details.body), redirect: "error", signal: deadlineSignal(deadline - 500, 10000) });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { BillingBusyError, BillingError, verifyPayPalWebhook, type PayPalEvent } from "@/lib/paypal";
 import { processBillingEvent } from "@/lib/subscriptions";
+import { recordIncident } from "@/lib/platform-incidents";
 export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
@@ -23,7 +24,10 @@ export async function POST(request: Request) {
     const details = { type: error instanceof Error ? error.name : "unknown", status,
       ...(error instanceof BillingError ? { reason: error.message } : {}) };
     if (busy) console.warn("PayPal webhook deferred", details);
-    else console.error("PayPal webhook failed", details);
+    else {
+      console.error("PayPal webhook failed", details);
+      if (status >= 500) await recordIncident({ source: "billing", key: "paypal-webhook", message: `PayPal webhook failed (${details.type}, HTTP ${status}). PayPal will retry; check billing configuration.` });
+    }
     return NextResponse.json({
       error: error instanceof BillingError ? error.message : "Webhook processing failed. Retry delivery.",
       ...(busy ? { code: error.code } : {}),

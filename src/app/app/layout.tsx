@@ -9,29 +9,38 @@ import { and, or, isNull, eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { AppShell } from "@/components/AppShell";
 import { PlatformAdminShell } from "@/components/PlatformAdminShell";
+import { getPlatformAttention } from "@/lib/platform-admin";
+import { getPayPalEnvironment } from "@/lib/paypal";
 import { privatePageMetadata } from "@/lib/seo";
+import { localizeNotification } from "@/lib/notification-text";
 export async function generateMetadata() {
   const { t } = await getServerI18n();
   return privatePageMetadata(t("customer.text.15"));
 }
 export const dynamic = "force-dynamic";
+/** The console must open even when PAYPAL_ENVIRONMENT is misconfigured; billing pages report that error. */
+function safeEnvironment() {
+  try { return getPayPalEnvironment(); } catch { return undefined; }
+}
 export default async function ApplicationLayout({ children, }: {
     children: React.ReactNode;
 }) {
-  const { t } = await getServerI18n();
+  const { t, locale } = await getServerI18n();
 
     const ctx = await getAuthContext();
     if (!ctx || !ctx.user) {
         redirect("/login");
     }
     if (ctx.user.systemRole === "operator") {
-        return <PlatformAdminShell user={{ name: ctx.user.name, email: ctx.user.email }}>{children}</PlatformAdminShell>;
+        return <PlatformAdminShell user={{ name: ctx.user.name, email: ctx.user.email }} attention={await getPlatformAttention()} environment={safeEnvironment()}>{children}</PlatformAdminShell>;
     }
     if (!ctx.workspace) redirect("/login");
-    const wsNotifications = await db.find(notifications, and(eq("workspaceId", ctx.workspace.id), or(eq("userId", ctx.user.id), isNull("userId"))), { limit: 12, sort: { createdAt: -1 } });
-    const wsPosts = await db.find(posts, eq("workspaceId", ctx.workspace.id), {});
-    const pendingApprovalsCount = wsPosts.filter((p) => p.status === "pending_approval").length;
-    const invitations = await db.find(workspaceMembers, { invitedEmail: ctx.user.email, status: "invited" }, { limit: 1 });
+    // Runs on every app page: independent, bounded queries in parallel; counts stay in the database.
+    const [wsNotifications, pendingApprovalsCount, invitations] = await Promise.all([
+        db.find(notifications, and(eq("workspaceId", ctx.workspace.id), or(eq("userId", ctx.user.id), isNull("userId"))), { limit: 12, sort: { createdAt: -1 } }),
+        db.count(posts, { workspaceId: ctx.workspace.id, status: "pending_approval" }),
+        db.find(workspaceMembers, { invitedEmail: ctx.user.email, status: "invited" }, { limit: 1 }),
+    ]);
     return (<AppShell user={{
             id: ctx.user.id,
             name: ctx.user.name,
@@ -52,8 +61,7 @@ export default async function ApplicationLayout({ children, }: {
         }))} activeBrandName={ctx.activeBrand?.name || ctx.workspace.name} memberRole={ctx.memberRole} notifications={wsNotifications.map((n) => ({
             id: n.id,
             type: n.type,
-            title: n.title,
-            message: n.message,
+            ...localizeNotification(n, locale),
             isRead: n.isRead,
             actionHref: n.actionHref,
             createdAt: n.createdAt.toISOString(),

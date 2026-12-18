@@ -1,13 +1,13 @@
 "use client";
 
 import { useAppLanguage } from "@/i18n/provider";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "./ToastProvider";
 import { SOCIAL_PLATFORM_SPECS, type SocialPlatform } from "@/lib/social-adapters";
 import { Plus, RefreshCw, Unplug, ShieldCheck } from "lucide-react";
 import { SOCIAL_LIFECYCLE_CAPABILITIES } from "@/lib/social-capabilities";
-import { ManagedSocialConnect } from "./ManagedSocialConnect";
+import { isActiveSocialAccount, ManagedSocialConnect, managedSocialErrorKey, type ManagedSocialConnectHandle } from "./ManagedSocialConnect";
 import type { ManagedProviderAvailability, ManagedSocialSelection } from "@/lib/social-managed-types";
 
 interface AccountDTO {
@@ -38,7 +38,24 @@ export function SocialAccountsClient({ accounts, maxChannels, planName, canManag
   const [expiresAt, setExpiresAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [providerRevocations, setProviderRevocations] = useState<Record<number, boolean>>({});
+  const [confirmDisconnect, setConfirmDisconnect] = useState<number | null>(null);
+  const managedRef = useRef<ManagedSocialConnectHandle>(null);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
   const spec = SOCIAL_PLATFORM_SPECS[platform];
+  // Route-level failures (origin, role) carry only a code; provider failures carry a readable message.
+  const errorMessage = (result: { error?: unknown; code?: unknown }, fallback: string) =>
+    typeof result.error === "string" && result.error && result.error !== result.code ? result.error
+      : typeof result.code === "string" ? t(managedSocialErrorKey(result.code)) : fallback;
+  function choosePlatform(next: SocialPlatform) {
+    setPlatform(next); setAccessToken(""); setProviderAccountId(""); setPrivacyLevel(""); setMediaDeclaration(""); setApiVersion(""); setClientId(""); setClientSecret(""); setRefreshToken(""); setLongLived(false); setExpiresAt(""); setBoardId("");
+  }
+  function reconnect(account: AccountDTO) {
+    const managedAvailable = managedAvailability.some(item => item.platform === account.platform && item.status === "available");
+    if (account.integrationMode === "managed_oauth" && managedAvailable) { managedRef.current?.open(account.platform as SocialPlatform); return; }
+    if (Object.hasOwn(SOCIAL_PLATFORM_SPECS, account.platform)) choosePlatform(account.platform as SocialPlatform);
+    if (advancedRef.current) { advancedRef.current.open = true; advancedRef.current.scrollIntoView?.({ behavior: "smooth", block: "start" }); }
+  }
+  const sortedAccounts = [...accounts].sort((a, b) => Number(!isActiveSocialAccount(a)) - Number(!isActiveSocialAccount(b)));
   const inputClass = "elevated-card mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm";
   async function submit(action: string, accountId?: number) {
     setBusy(true);
@@ -63,7 +80,7 @@ export function SocialAccountsClient({ accounts, maxChannels, planName, canManag
         void ignoredToken;
         const response = await fetch(`/api/social/oauth/${platform}/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "advanced", credentials: settings }) });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || t("customer.text.613"));
+        if (!response.ok) throw new Error(errorMessage(result, t("customer.text.613")));
         setClientSecret(""); setRefreshToken(""); setAccessToken("");
         window.location.assign(result.url);
         return;
@@ -72,9 +89,9 @@ export function SocialAccountsClient({ accounts, maxChannels, planName, canManag
       const revokeProvider = action === "disconnect" && account && supportsProviderRevocation(account) && providerRevocations[account.id];
       const response = await fetch("/api/social", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action === "connect" ? { action, platform, credentials } : { action, accountId, ...(revokeProvider ? { revokeProvider: true } : {}) }) });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || t("customer.text.614"));
+      if (!response.ok) throw new Error(errorMessage(result, t("customer.text.614")));
       toast(action === "disconnect" ? t("customer.text.615") : t("customer.text.616"), action === "disconnect" ? t(result.revocation === "local_only" ? "social.managed.localDisconnect" : result.revocation === "revoked" ? "social.managed.providerDisconnected" : "customer.text.617") : t("customer.text.618"));
-      if (action === "disconnect" && accountId !== undefined) setProviderRevocations(current => ({ ...current, [accountId]: false }));
+      if (action === "disconnect" && accountId !== undefined) { setProviderRevocations(current => ({ ...current, [accountId]: false })); setConfirmDisconnect(null); }
       if (action === "connect") { setAccessToken(""); setClientSecret(""); setRefreshToken(""); setProviderAccountId(""); setBoardId(""); setExpiresAt(""); }
       router.refresh();
     } catch (error) {
@@ -82,18 +99,18 @@ export function SocialAccountsClient({ accounts, maxChannels, planName, canManag
     } finally { setBusy(false); }
   }
   return <div className="space-y-6">
-    <ManagedSocialConnect key={managedSelection?.ticket ?? "managed"} availability={managedAvailability} accounts={accounts} canManage={canManage} selection={managedSelection} errorCode={managedError} />
+    <ManagedSocialConnect ref={managedRef} key={managedSelection?.ticket ?? "managed"} availability={managedAvailability} accounts={accounts} canManage={canManage} selection={managedSelection} errorCode={managedError} />
     <div className="surface-card rounded-3xl p-5 text-sm">
       <ShieldCheck className="mb-2 h-5 w-5 text-cyan-400" />
       {t("social.managed.limits")}
       <p className="mt-2 font-semibold">{formatNumber(accounts.filter(account => account.status === "connected").length)} / {maxChannels} {t("customer.text.623")}{planName})</p>
     </div>
-    {canManage && <details className="surface-card rounded-3xl p-5">
+    {canManage && <details ref={advancedRef} className="surface-card scroll-mt-6 rounded-3xl p-5">
       <summary className="cursor-pointer text-sm font-bold">{t("social.managed.advanced")}</summary>
       <p className="mt-3 text-xs text-[var(--text-muted)]">{t("customer.text.621")} {t("customer.text.622")}</p>
       <form onSubmit={event => { event.preventDefault(); void submit("connect"); }} className="mt-4 grid gap-4 sm:grid-cols-2">
       <label className="text-xs font-bold">{t("customer.text.278")}
-        <select className={inputClass} value={platform} onChange={event => { setPlatform(event.target.value as SocialPlatform); setAccessToken(""); setProviderAccountId(""); setPrivacyLevel(""); setMediaDeclaration(""); setApiVersion(""); setClientId(""); setClientSecret(""); setRefreshToken(""); setLongLived(false); setExpiresAt(""); setBoardId(""); }}>
+        <select className={inputClass} value={platform} onChange={event => choosePlatform(event.target.value as SocialPlatform)}>
           {Object.values(SOCIAL_PLATFORM_SPECS).map(platform => <option key={platform.id} value={platform.id}>{platform.name}</option>)}
         </select>
       </label>
@@ -138,21 +155,38 @@ export function SocialAccountsClient({ accounts, maxChannels, planName, canManag
       {SOCIAL_LIFECYCLE_CAPABILITIES[platform].oauth && <button type="button" disabled={busy || !clientId || (platform !== "x" && !clientSecret) || !callbackOrigin} onClick={() => void submit("authorize")} className="rounded-xl border p-3 text-sm font-bold disabled:opacity-50">{t("customer.text.659")}</button>}
     </form></details>}
     {!accounts.length && <div className="surface-card rounded-3xl p-8 text-center text-sm text-[var(--text-muted)]">{t("customer.text.660")}</div>}
-    <div className="grid gap-4 md:grid-cols-2">{accounts.map(account => <div key={account.id} id={`social-account-${account.id}`} className="surface-card scroll-mt-6 space-y-3 rounded-3xl p-6">
+    {accounts.length > 0 && <details id="connected-social-accounts" className="space-y-4">
+      <summary className="cursor-pointer rounded-2xl border border-[var(--border-subtle)] px-4 py-3 text-sm font-bold">
+        {t("social.managed.accountCount", { count: formatNumber(accounts.length) })}
+      </summary>
+      <div className="grid gap-4 md:grid-cols-2">{sortedAccounts.map(account => <div key={account.id} id={`social-account-${account.id}`} className="surface-card scroll-mt-6 space-y-3 rounded-3xl p-6">
       <h2 className="font-bold">{account.accountName}</h2><p className="text-sm">{account.handle} · {account.platform}</p>
       <p className="text-xs">{account.integrationMode === "customer_credentials" ? t("customer.text.661") : account.integrationMode === "managed_oauth" ? t("social.managed.connectionMode") : t("customer.text.662")} · {displayStatus(account.status)}</p>
       {account.lastError && <p className="text-xs text-amber-400">{account.lastError}</p>}
       <p className="text-xs">{t("customer.text.663")}{" "} {account.renewalStatus ? displayStatus(account.renewalStatus) : t("customer.text.664")}{account.renewalMessage ? ` — ${account.renewalMessage}` : ""}</p>
       <p className="text-xs">{t("customer.text.630")}{" "} {account.analyticsStatus ? displayStatus(account.analyticsStatus) : t("customer.text.666")}{account.analyticsMessage ? ` — ${account.analyticsMessage}` : ""}</p>
-      {canManage && supportsProviderRevocation(account) && <label className="block text-xs">
-        <span className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={providerRevocations[account.id] ?? false} onChange={event => setProviderRevocations(current => ({ ...current, [account.id]: event.target.checked }))} />{t("social.managed.revokeProvider")}</span>
-        <span className="mt-1 block text-[var(--text-muted)]">{t("social.managed.revocationWarning")}</span>
-      </label>}
-      {canManage && <div className="flex flex-wrap gap-4">
-        <button disabled={busy} onClick={() => void submit("refresh", account.id)} className="inline-flex items-center gap-1 text-xs"><RefreshCw className="h-4 w-4" />{t("customer.text.667")}</button>
-        {account.platform !== "facebook" && <button disabled={busy} onClick={() => void submit("renew", account.id)} className="text-xs">{t("customer.text.668")}</button>}
-        <button disabled={busy} onClick={() => void submit("disconnect", account.id)} className="inline-flex items-center gap-1 text-xs text-rose-400"><Unplug className="h-4 w-4" />{t("customer.text.669")}</button>
+      {canManage && !isActiveSocialAccount(account) && <div className="space-y-2">
+        <p className="text-xs text-[var(--text-secondary)]">{t("social.managed.disconnectedHint")}</p>
+        <button type="button" disabled={busy} onClick={() => reconnect(account)} className="inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold"><RefreshCw className="h-4 w-4" />{t("social.managed.reconnect")}</button>
       </div>}
-    </div>)}</div>
+      {canManage && isActiveSocialAccount(account) && confirmDisconnect === account.id && <div role="group" aria-label={t("customer.text.669")} className="elevated-card space-y-3 rounded-2xl p-4 text-xs">
+        <p className="font-semibold">{t("social.managed.disconnectConfirm", { name: account.accountName })}</p>
+        {supportsProviderRevocation(account) && <label className="block">
+          <span className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={providerRevocations[account.id] ?? false} onChange={event => setProviderRevocations(current => ({ ...current, [account.id]: event.target.checked }))} />{t("social.managed.revokeProvider")}</span>
+          <span className="mt-1 block text-[var(--text-muted)]">{t("social.managed.revocationWarning")}</span>
+        </label>}
+        <div className="flex flex-wrap gap-3">
+          <button type="button" disabled={busy} onClick={() => void submit("disconnect", account.id)} className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2 font-bold text-white disabled:opacity-50"><Unplug className="h-4 w-4" />{t("social.managed.disconnectConfirmAction")}</button>
+          <button type="button" disabled={busy} onClick={() => setConfirmDisconnect(null)} className="rounded-xl border px-3 py-2">{t("social.managed.cancel")}</button>
+        </div>
+      </div>}
+      {canManage && isActiveSocialAccount(account) && confirmDisconnect !== account.id && <div className="flex flex-wrap gap-4">
+        {account.status !== "connected" && <button type="button" disabled={busy} onClick={() => reconnect(account)} className="inline-flex items-center gap-1 text-xs font-bold">{t("social.managed.reconnect")}</button>}
+        <button type="button" disabled={busy} onClick={() => void submit("refresh", account.id)} className="inline-flex items-center gap-1 text-xs"><RefreshCw className="h-4 w-4" />{t("customer.text.667")}</button>
+        {account.platform !== "facebook" && <button type="button" disabled={busy} onClick={() => void submit("renew", account.id)} className="text-xs">{t("customer.text.668")}</button>}
+        <button type="button" disabled={busy} onClick={() => setConfirmDisconnect(account.id)} className="inline-flex items-center gap-1 text-xs text-rose-400"><Unplug className="h-4 w-4" />{t("customer.text.669")}</button>
+      </div>}
+      </div>)}</div>
+    </details>}
   </div>;
 }

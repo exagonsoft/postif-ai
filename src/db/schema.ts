@@ -1,11 +1,17 @@
+import type { BrandIntelligence } from "../lib/brand-intelligence";
 import { defineCollection } from "./model";
 import { entitlementCollections } from "./entitlement-schema";
 import { accountCollections } from "./account-schema";
 import { billingCollections } from "./billing-schema";
+import { paymentCollections } from "./payment-schema";
+import { aiCostCollections } from "./ai-cost-schema";
+import { postMetricCollections } from "./post-metrics-schema";
 import { catalogCollections } from "./catalog-schema";
 import { socialLifecycleCollections } from "./social-lifecycle-schema";
 import { workerCollections } from "./worker-schema";
 import { mediaUploadCollections } from "./media-upload-schema";
+import { conversationCollections } from "./conversations-schema";
+import type { TikTokPostOptions } from "@/lib/tiktok-post-types";
 
 export interface PlatformVariant {
   content: string;
@@ -30,6 +36,8 @@ export interface UsersDocument {
   passwordHash: string;
   systemRole: string;
   emailVerified: boolean;
+  /** Preferred UI/email language (see src/i18n/locale.ts). Absent until the user picks or signs in with one. */
+  locale?: string | null;
   createdAt: Date;
 }
 export const users = defineCollection<UsersDocument>("users", {
@@ -123,6 +131,9 @@ export interface BrandsDocument {
   colorAccent: string;
   isActive: boolean;
   createdAt: Date;
+  /** Structured brand intelligence (brand-intelligence.ts). Absent on brands created before it existed. */
+  intelligence?: BrandIntelligence | null;
+  intelligenceUpdatedAt?: Date | null;
 }
 export const brands = defineCollection<BrandsDocument>("brands", {
   defaults: () => ({ websiteUrl: "", industry: "", description: "", productsServices: "", targetAudience: "", brandVoice: "", tone: "Professional", marketingGoals: [], contentPillars: [], suggestedHashtags: [], colorPrimary: "#7C3AED", colorAccent: "#06B6D4", isActive: true, createdAt: new Date() }),
@@ -131,7 +142,7 @@ export const brands = defineCollection<BrandsDocument>("brands", {
   unique: ["id"],
   indexes: [{"workspaceId":1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"}],
-  validator: {"bsonType":"object","required":["id","workspaceId","name","websiteUrl","industry","description","productsServices","targetAudience","brandVoice","tone","marketingGoals","contentPillars","suggestedHashtags","colorPrimary","colorAccent","isActive","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"name":{"bsonType":"string"},"websiteUrl":{"bsonType":"string"},"industry":{"bsonType":"string"},"description":{"bsonType":"string"},"productsServices":{"bsonType":"string"},"targetAudience":{"bsonType":"string"},"brandVoice":{"bsonType":"string"},"tone":{"bsonType":"string"},"marketingGoals":{"bsonType":"array"},"contentPillars":{"bsonType":"array"},"suggestedHashtags":{"bsonType":"array"},"colorPrimary":{"bsonType":"string"},"colorAccent":{"bsonType":"string"},"isActive":{"bsonType":"bool"},"createdAt":{"bsonType":"date"}}},
+  validator: {"bsonType":"object","required":["id","workspaceId","name","websiteUrl","industry","description","productsServices","targetAudience","brandVoice","tone","marketingGoals","contentPillars","suggestedHashtags","colorPrimary","colorAccent","isActive","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"name":{"bsonType":"string"},"websiteUrl":{"bsonType":"string"},"industry":{"bsonType":"string"},"description":{"bsonType":"string"},"productsServices":{"bsonType":"string"},"targetAudience":{"bsonType":"string"},"brandVoice":{"bsonType":"string"},"tone":{"bsonType":"string"},"marketingGoals":{"bsonType":"array"},"contentPillars":{"bsonType":"array"},"suggestedHashtags":{"bsonType":"array"},"colorPrimary":{"bsonType":"string"},"colorAccent":{"bsonType":"string"},"isActive":{"bsonType":"bool"},"createdAt":{"bsonType":"date"},"intelligence":{"bsonType":["object","null"]},"intelligenceUpdatedAt":{"bsonType":["date","null"]}}},
 });
 
 export interface SocialAccountsDocument {
@@ -223,24 +234,28 @@ export interface PostsDocument {
   platforms: string[];
   variants: Record<string, PlatformVariant>;
   mediaIds: number[];
+  tiktokOptions?: TikTokPostOptions | null;
   createdByAgent: boolean;
   approvalNote: string | null;
   requiresApproval: boolean;
   approvedAt: Date | null;
   approvedBy: number | null;
   notifyOnPublish: boolean;
-  automaticMedia: { kind: "image" | "video" | "gif" } | null;
+  automaticMedia: { kind: "image" | "video" | "gif"; brief?: string; duration?: 5 | 10; offeringId?: string; cta?: string; endCard?: boolean } | null;
+  mediaLanguage?: import("@/lib/brand-media-brief").MediaLanguage;
   automaticMediaId: number | null;
   idempotencyKey: string | null;
+  deliveryMode?: "immediate" | "scheduled";
+  mediaDraft?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
 export const posts = defineCollection<PostsDocument>("posts", {
-  defaults: () => ({ campaignId: null, topic: "", contentType: "Educational Post", tone: "Professional", status: "draft", scheduledAt: null, publishedAt: null, timezone: "America/New_York", platforms: [], variants: {}, mediaIds: [], createdByAgent: false, approvalNote: null, requiresApproval: true, approvedAt: null, approvedBy: null, notifyOnPublish: true, automaticMedia: null, automaticMediaId: null, idempotencyKey: null, createdAt: new Date(), updatedAt: new Date() }),
+  defaults: () => ({ campaignId: null, topic: "", contentType: "Educational Post", tone: "Professional", status: "draft", scheduledAt: null, publishedAt: null, timezone: "America/New_York", platforms: [], variants: {}, mediaIds: [], tiktokOptions: null, createdByAgent: false, approvalNote: null, requiresApproval: true, approvedAt: null, approvedBy: null, notifyOnPublish: true, automaticMedia: null, automaticMediaId: null, idempotencyKey: null, createdAt: new Date(), updatedAt: new Date() }),
   primaryKey: "id",
   autoId: true,
   unique: ["id"],
-  indexes: [{"workspaceId":1},{"status":1}],
+  indexes: [{"workspaceId":1},{"status":1},{"workspaceId":1,"status":1,"createdAt":-1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"},{"target":"brands","field":"brandId","onDelete":"cascade"}],
   validator: {"bsonType":"object","required":["id","workspaceId","brandId","campaignId","title","topic","baseContent","contentType","tone","status","scheduledAt","publishedAt","timezone","platforms","variants","mediaIds","createdByAgent","approvalNote","requiresApproval","approvedAt","approvedBy","notifyOnPublish","automaticMedia","automaticMediaId","idempotencyKey","createdAt","updatedAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double"]},"campaignId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"topic":{"bsonType":"string"},"baseContent":{"bsonType":"string"},"contentType":{"bsonType":"string"},"tone":{"bsonType":"string"},"status":{"bsonType":"string"},"scheduledAt":{"bsonType":["date","null"]},"publishedAt":{"bsonType":["date","null"]},"timezone":{"bsonType":"string"},"platforms":{"bsonType":"array"},"variants":{"bsonType":"object"},"mediaIds":{"bsonType":"array"},"createdByAgent":{"bsonType":"bool"},"approvalNote":{"bsonType":["string","null"]},"requiresApproval":{"bsonType":"bool"},"approvedAt":{"bsonType":["date","null"]},"approvedBy":{"bsonType":["int","long","double","null"]},"notifyOnPublish":{"bsonType":"bool"},"automaticMedia":{"bsonType":["object","null"]},"automaticMediaId":{"bsonType":["int","long","double","null"]},"idempotencyKey":{"bsonType":["string","null"]},"createdAt":{"bsonType":"date"},"updatedAt":{"bsonType":"date"}}},
 });
@@ -263,13 +278,14 @@ export interface PublishingJobsDocument {
   socialAccountId?: number | null;
   startedAt?: Date | null;
   nextCheckAt?: Date | null;
+  deliveryMode?: "immediate" | "scheduled";
 }
 export const publishingJobs = defineCollection<PublishingJobsDocument>("publishing_jobs", {
   defaults: () => ({ status: "queued", attempts: 0, maxAttempts: 3, executedAt: null, errorMessage: null, externalPostId: null, encryptedProviderState: null, socialAccountId: null, startedAt: null, nextCheckAt: null, createdAt: new Date() }),
   primaryKey: "id",
   autoId: true,
   unique: ["id","idempotencyKey"],
-  indexes: [{"workspaceId":1},{"status":1,"scheduledFor":1},{"status":1,"nextCheckAt":1}],
+  indexes: [{"workspaceId":1},{"status":1,"scheduledFor":1},{"status":1,"nextCheckAt":1},{"workspaceId":1,"status":1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"},{"target":"posts","field":"postId","onDelete":"cascade"},{"target":"social_accounts","field":"socialAccountId","onDelete":"set null"}],
   validator: {
     bsonType: "object",
@@ -283,6 +299,7 @@ export const publishingJobs = defineCollection<PublishingJobsDocument>("publishi
       idempotencyKey: { bsonType: "string" }, createdAt: { bsonType: "date" },
       encryptedProviderState: { bsonType: ["string", "null"] }, socialAccountId: { bsonType: ["int", "long", "double", "null"] },
       startedAt: { bsonType: ["date", "null"] }, nextCheckAt: { bsonType: ["date", "null"] },
+      deliveryMode: { enum: ["immediate", "scheduled"] },
     },
   },
 });
@@ -335,6 +352,31 @@ export interface MediaAssetsDocument {
   generationError: string | null;
   generationCredits: number;
   generationStartedAt: Date | null;
+  /** For video and GIF: the shot description sent to the video model, written by the direction step. */
+  providerPrompt?: string | null;
+  /** Image-first video: the still first frame the image model draws, its OpenAI response ID, and when the clip was sent to the video model. */
+  keyframePrompt?: string | null;
+  keyframeJobId?: string | null;
+  videoSubmitStartedAt?: Date | null;
+  /** Video length in seconds sent to the video model (5 when missing). */
+  durationSeconds?: number | null;
+  /** Facts about the promoted product (its page or a web search) given to the director, and where they came from. */
+  productFacts?: string | null;
+  researchSource?: string | null;
+  productImages?: { url: string; alt: string }[] | null;
+  productLogoUrl?: string | null;
+  productFrameUrl?: string | null;
+  motionPrompt?: string | null;
+  /** Spoken voice-over script and on-screen opening hook, written by the video director in the post language. */
+  narration?: string | null;
+  hook?: string | null;
+  /** The automatic quality review of the rendered clip, and whether it was regenerated once because of it. */
+  qualityCheck?: { verdict: "pass" | "retry" | "skipped"; problem: string; checkedAt: Date } | null;
+  qualityRetries?: number | null;
+  /** Image submissions retried after OpenAI was unavailable or too slow to answer (at most IMAGE_SUBMIT_RETRIES). */
+  submitRetries?: number | null;
+  /** Closing card composed onto the video: logo, name, call to action and link. */
+  endCard?: import("@/lib/media-card").EndCard | null;
   tags: string[];
   altText: string;
   brandPreset: string;
@@ -348,7 +390,7 @@ export const mediaAssets = defineCollection<MediaAssetsDocument>("media_assets",
   unique: ["id"],
   indexes: [{"workspaceId":1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"}],
-  validator: {"bsonType":"object","required":["id","workspaceId","brandId","title","prompt","assetType","aspectRatio","url","storageKey","mimeType","generationStatus","providerJobId","generationError","generationCredits","generationStartedAt","tags","altText","brandPreset","isSampleData","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"prompt":{"bsonType":"string"},"assetType":{"bsonType":"string"},"aspectRatio":{"bsonType":"string"},"url":{"bsonType":"string"},"storageKey":{"bsonType":["string","null"]},"mimeType":{"bsonType":["string","null"]},"generationStatus":{"bsonType":"string"},"providerJobId":{"bsonType":["string","null"]},"generationError":{"bsonType":["string","null"]},"generationCredits":{"bsonType":["int","long","double"]},"generationStartedAt":{"bsonType":["date","null"]},"tags":{"bsonType":"array"},"altText":{"bsonType":"string"},"brandPreset":{"bsonType":"string"},"isSampleData":{"bsonType":"bool"},"createdAt":{"bsonType":"date"}}},
+  validator: {"bsonType":"object","required":["id","workspaceId","brandId","title","prompt","assetType","aspectRatio","url","storageKey","mimeType","generationStatus","providerJobId","generationError","generationCredits","generationStartedAt","tags","altText","brandPreset","isSampleData","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"prompt":{"bsonType":"string"},"assetType":{"bsonType":"string"},"aspectRatio":{"bsonType":"string"},"url":{"bsonType":"string"},"storageKey":{"bsonType":["string","null"]},"mimeType":{"bsonType":["string","null"]},"generationStatus":{"bsonType":"string"},"providerJobId":{"bsonType":["string","null"]},"generationError":{"bsonType":["string","null"]},"generationCredits":{"bsonType":["int","long","double"]},"generationStartedAt":{"bsonType":["date","null"]},"providerPrompt":{"bsonType":["string","null"]},"keyframePrompt":{"bsonType":["string","null"]},"keyframeJobId":{"bsonType":["string","null"]},"videoSubmitStartedAt":{"bsonType":["date","null"]},"durationSeconds":{"bsonType":["int","long","double","null"]},"productFacts":{"bsonType":["string","null"]},"researchSource":{"bsonType":["string","null"]},"productImages":{"bsonType":["array","null"]},"productLogoUrl":{"bsonType":["string","null"]},"productFrameUrl":{"bsonType":["string","null"]},"motionPrompt":{"bsonType":["string","null"]},"narration":{"bsonType":["string","null"]},"hook":{"bsonType":["string","null"]},"qualityCheck":{"bsonType":["object","null"]},"qualityRetries":{"bsonType":["int","long","double","null"]},"submitRetries":{"bsonType":["int","long","double","null"]},"endCard":{"bsonType":["object","null"]},"tags":{"bsonType":"array"},"altText":{"bsonType":"string"},"brandPreset":{"bsonType":"string"},"isSampleData":{"bsonType":"bool"},"createdAt":{"bsonType":"date"}}},
 });
 
 export interface AgentConfigurationsDocument {
@@ -432,6 +474,10 @@ export interface NotificationsDocument {
   type: string;
   title: string;
   message: string;
+  /** Translation keys and values; title/message hold the English fallback. Absent on legacy rows. */
+  titleKey?: string | null;
+  messageKey?: string | null;
+  values?: Record<string, string> | null;
   isRead: boolean;
   actionHref: string;
   createdAt: Date;
@@ -441,7 +487,7 @@ export const notifications = defineCollection<NotificationsDocument>("notificati
   primaryKey: "id",
   autoId: true,
   unique: ["id"],
-  indexes: [{"workspaceId":1}],
+  indexes: [{"workspaceId":1},{"workspaceId":1,"createdAt":-1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"}],
   validator: {"bsonType":"object","required":["id","workspaceId","userId","type","title","message","isRead","actionHref","createdAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"userId":{"bsonType":["int","long","double","null"]},"type":{"bsonType":"string"},"title":{"bsonType":"string"},"message":{"bsonType":"string"},"isRead":{"bsonType":"bool"},"actionHref":{"bsonType":"string"},"createdAt":{"bsonType":"date"}}},
 });
@@ -523,6 +569,10 @@ export interface NotificationDeliveriesDocument {
   channel: string;
   title: string;
   message: string;
+  /** Translation keys and values; title/message hold the English fallback. Absent on legacy rows. */
+  titleKey?: string | null;
+  messageKey?: string | null;
+  values?: Record<string, string> | null;
   actionHref: string;
   status: string;
   attempts: number;
@@ -556,4 +606,4 @@ export const socialCredentials = defineCollection<SocialCredentialsDocument>("so
   validator: { bsonType: "object", required: ["socialAccountId", "workspaceId", "encryptedCredentials", "verifiedAt", "expiresAt"], properties: { socialAccountId: { bsonType: ["int", "long", "double"] }, workspaceId: { bsonType: ["int", "long", "double"] }, encryptedCredentials: { bsonType: "string" }, verifiedAt: { bsonType: "date" }, expiresAt: { bsonType: ["date", "null"] } } },
 });
 
-export const collections = [users, sessions, workspaces, workspaceMembers, brands, socialAccounts, aiConfigurations, aiUsageRecords, posts, publishingJobs, campaigns, mediaAssets, agentConfigurations, agentActions, analyticsSnapshots, notifications, auditLogs, featureFlags, notificationPreferences, pushSubscriptions, notificationDeliveries, socialCredentials, ...entitlementCollections, ...accountCollections, ...billingCollections, ...catalogCollections, ...socialLifecycleCollections, ...workerCollections, ...mediaUploadCollections];
+export const collections = [users, sessions, workspaces, workspaceMembers, brands, socialAccounts, aiConfigurations, aiUsageRecords, posts, publishingJobs, campaigns, mediaAssets, agentConfigurations, agentActions, analyticsSnapshots, notifications, auditLogs, featureFlags, notificationPreferences, pushSubscriptions, notificationDeliveries, socialCredentials, ...entitlementCollections, ...accountCollections, ...billingCollections, ...paymentCollections, ...aiCostCollections, ...postMetricCollections, ...catalogCollections, ...socialLifecycleCollections, ...workerCollections, ...mediaUploadCollections, ...conversationCollections];

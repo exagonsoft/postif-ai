@@ -69,7 +69,31 @@ async function request(url: string, credentials: CustomerCredentials, init: Requ
   } catch {
     throw new SocialProviderError("Provider request was interrupted. Verify the account before retrying.", 503, !!init.method && init.method !== "GET");
   }
-  if (!response.ok) throw new SocialProviderError(`Provider returned HTTP ${response.status}. Check account permissions, token expiry, API access, and media requirements.`, response.status, response.status >= 500 && !!init.method && init.method !== "GET");
+  if (!response.ok) {
+    const parsedUrl = new URL(url);
+    const instagram = parsedUrl.hostname === "graph.instagram.com" || parsedUrl.hostname === "graph.facebook.com" &&
+      (parsedUrl.pathname.endsWith("/media") || parsedUrl.pathname.endsWith("/media_publish") || parsedUrl.searchParams.get("fields") === "status_code");
+    if (instagram) {
+      const action = parsedUrl.pathname.endsWith("/media_publish") ? "media publish"
+        : parsedUrl.pathname.endsWith("/media") ? "media container creation"
+          : "media container status check";
+      let detail = "";
+      try {
+        const payload: unknown = JSON.parse(await response.text());
+        const error = z.object({ error: z.object({ message: z.string().optional(), type: z.string().optional(), code: z.union([z.number(), z.string()]).optional(), error_subcode: z.union([z.number(), z.string()]).optional() }) }).safeParse(payload);
+        if (error.success) {
+          const providerError = error.data.error;
+          const code = providerError.code === undefined ? "" : ` code ${providerError.code}`;
+          const subcode = providerError.error_subcode === undefined ? "" : `/${providerError.error_subcode}`;
+          const message = (providerError.message || "").replace(/https?:\/\/\S+/gi, "[URL]").replace(/(?:access_token|Authorization|Bearer)\s*[:=]?\s*[^\s&,]+/gi, "[redacted]").replace(/[\r\n\0-\x1f\x7f]/g, " ").slice(0, 500).trim();
+          detail = `${providerError.type ? `${providerError.type} ` : ""}${code}${subcode}${message ? `${code || subcode ? ": " : ""}${message}` : ""}`.trim();
+        }
+      } catch { /* Keep the HTTP status when Meta does not return JSON. */ }
+      const suffix = detail ? ` — Meta: ${detail}` : " — Meta did not provide a readable error message.";
+      throw new SocialProviderError(`Instagram ${action} failed (HTTP ${response.status})${suffix}`, response.status, response.status >= 500 && !!init.method && init.method !== "GET");
+    }
+    throw new SocialProviderError(`Provider returned HTTP ${response.status}. Check account permissions, token expiry, API access, and media requirements.`, response.status, response.status >= 500 && !!init.method && init.method !== "GET");
+  }
   return response;
 }
 async function json<T>(url: string, credentials: CustomerCredentials, schema: z.ZodType<T>, body?: object, headers?: Record<string, string>) {

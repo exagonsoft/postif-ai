@@ -31,7 +31,7 @@ interface MediaStorageProvider {
   downloadUrl(key: string, mimeType: string): Promise<string | null>;
 }
 export class MediaStorageError extends Error {
-  constructor(message: string, public status = 503) { super(message); }
+  constructor(message: string, public status = 503, public diagnosticCode?: string) { super(message); }
 }
 export async function checkMediaStorageCredentials(config: MediaStorageConfig) {
   if (config.provider !== "s3") return;
@@ -153,8 +153,10 @@ async function operation<T>(kind: string, name: string, callback: () => Promise<
   catch (error) {
     if (error instanceof MediaStorageError) throw error;
     logStorageFailure(kind, name, error);
+    const rawCode = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.name : "unknown";
+    const diagnosticCode = /^[A-Za-z0-9_-]{1,80}$/.test(rawCode) ? rawCode : "storage_error";
     const missing = error instanceof Error && (["NoSuchKey", "NotFound"].includes(error.name) || ("code" in error && error.code === "ENOENT"));
-    throw new MediaStorageError(missing ? "Media file unavailable." : "Media storage is unavailable. Try again later.", missing ? 404 : 503);
+    throw new MediaStorageError(missing ? "Media file unavailable." : "Media storage is unavailable. Try again later.", missing ? 404 : 503, diagnosticCode);
   }
 }
 export async function storeMedia(bytes: Buffer, workspaceId: number) {

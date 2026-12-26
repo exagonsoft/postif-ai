@@ -22,7 +22,21 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     if (format === "jpeg" && asset.mimeType !== "image/jpeg") bytes = await imageToJpeg(bytes);
     return new Response(new Uint8Array(bytes), { headers: { "Content-Type": format === "jpeg" ? "image/jpeg" : asset.mimeType, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
   } catch (error) {
-    console.error("Publishing media read failed", { assetId: asset.id, code: error instanceof Error && "code" in error ? error.code : "read_failed" });
-    return new Response("Media unavailable", { status: 503 });
+    const storageError = error instanceof MediaStorageError ? error : null;
+    const providerCode = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : null;
+    const providerStatus = error instanceof Error && "$metadata" in error && typeof error.$metadata === "object" && error.$metadata !== null && "httpStatusCode" in error.$metadata ? error.$metadata.httpStatusCode : null;
+    const diagnosticCode = storageError?.diagnosticCode || providerCode;
+    console.error("Publishing media read failed", {
+      assetId: asset.id,
+      errorName: error instanceof Error ? error.name : "unknown",
+      code: diagnosticCode && /^[A-Za-z0-9_-]{1,80}$/.test(diagnosticCode) ? diagnosticCode : "read_failed",
+      status: storageError?.status ?? providerStatus,
+      reason: storageError?.message,
+    });
+    const safeCode = diagnosticCode && /^[A-Za-z0-9_-]{1,80}$/.test(diagnosticCode) ? diagnosticCode
+      : error instanceof Error && /^[A-Za-z0-9_]+$/.test(error.name) ? error.name : "unknown";
+    const reason = storageError ? `${storageError.message}${storageError.diagnosticCode ? ` (${safeCode})` : ""}`
+      : providerStatus ? `Storage request failed (HTTP ${providerStatus}, ${safeCode}).` : `Media processing failed (${safeCode}).`;
+    return new Response(`Media unavailable: ${reason}`, { status: 503, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
   }
 }

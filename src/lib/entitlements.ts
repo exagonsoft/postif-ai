@@ -81,13 +81,14 @@ export async function getPublishingUsage(workspaceId: number, connection: Connec
   return { period, used: used.size };
 }
 
-export async function assertPublishingEntitlement(post: PublishingPost, connection: Connection) {
+export async function assertPublishingEntitlement(post: PublishingPost, connection: Connection, accountId?: number) {
   const [workspace] = await connection.find(workspaces, { id: post.workspaceId }, { lock: true });
   if (!workspace) throw new WorkflowError("Workspace no longer exists.", 404);
   const { plan } = await getWorkspaceEntitlements(post.workspaceId, connection);
   await assertBrandEntitlement(post.workspaceId, post.brandId, connection);
   const accounts = await connection.find(socialAccounts, { workspaceId: post.workspaceId, status: "connected" }, { sort: { id: 1 } });
   const allowed = new Set(accounts.slice(0, plan.maxChannels).map(account => account.id));
+  if (accountId && !allowed.has(accountId)) throw new WorkflowError("A publishing connection is outside your current plan allowance. Its credentials have been retained.", 403);
   for (const platform of post.platforms) {
     const matching = accounts.filter(account => account.brandId === post.brandId && account.platform === platform);
     if (matching.length && !matching.some(account => allowed.has(account.id))) {

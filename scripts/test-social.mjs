@@ -50,6 +50,7 @@ let facebookImageWrites = 0;
 let instagramPublishes = 0;
 let instagramStatus = "IN_PROGRESS";
 let providerCalls = 0;
+let linkReads = 0;
 let rejectYouTubeStatus = false;
 let transientYouTubeStatus = false;
 let youtubeUploads = 0;
@@ -86,6 +87,12 @@ globalThis.fetch = async (input, options = {}) => {
   if (url.hostname === "graph.facebook.com" && url.pathname.endsWith("/me")) return reply({ id: "facebook-page", name: "Verified Page", category: "Business" });
   if (url.hostname === "graph.facebook.com" && url.pathname.endsWith("/feed")) return rejectFacebookPost ? reply({ error: "rejected" }, 400) : reply({ id: "confirmed-facebook-post" });
   if (url.hostname === "graph.facebook.com" && url.pathname.endsWith("/photos")) { facebookImageWrites++; return reply({ id: "confirmed-facebook-photo" }); }
+  if ((options.method ?? "GET") === "GET" && /[?&]fields=(permalink|link|permalink_url),/.test(decodeURIComponent(url.search))) {
+    linkReads++;
+    const id = url.pathname.split("/").at(-1);
+    if (url.hostname === "graph.facebook.com" && id.includes("facebook")) return reply({ link: `https://www.facebook.com/photo/?fbid=${id}`, created_time: "2026-01-02T03:04:05+0000" });
+    return reply({ permalink: url.hostname === "graph.threads.com" ? `https://www.threads.com/@verified/post/${id}` : `https://www.instagram.com/p/${id}/`, timestamp: "2026-01-02T03:04:05+0000" });
+  }
   if (url.hostname === "graph.facebook.com" && url.pathname.endsWith("/instagram-user/media")) return reply({ id: "unified-instagram-container" });
   if (url.hostname === "graph.facebook.com" && url.pathname.endsWith("/unified-instagram-container")) return reply({ status_code: instagramStatus });
   if (url.hostname === "graph.facebook.com" && url.pathname.endsWith("/instagram-user/media_publish")) { instagramPublishes++; return reply({ id: "confirmed-unified-instagram-post" }); }
@@ -298,18 +305,20 @@ try {
   const postRequest = body => postsAction(new Request("https://publishing.example.test/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
   const jobRequest = body => jobsAction(new Request("https://publishing.example.test/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
   const immediateInput = { action: "create", title: "Immediate Facebook", baseContent: "Immediate Facebook", platforms: ["facebook"], requiresApproval: false, notifyOnPublish: false, status: "published" };
-  const beforeImmediate = providerCalls;
+  const [beforeImmediate, beforeLinkReads] = [providerCalls, linkReads];
   const immediateResponse = await postRequest(immediateInput);
   const immediate = await immediateResponse.json();
   assert.equal(immediateResponse.status, 200);
   assert.equal(immediate.post.status, "published");
   assert.equal(immediate.publishing[0].status, "completed");
-  assert.equal(providerCalls, beforeImmediate + 1, "The request sends directly without a worker");
+  assert.equal(linkReads, beforeLinkReads + 1);
+  assert.equal(providerCalls, beforeImmediate + 2, "The request sends directly without a worker, then reads the link once");
+  assert.equal(immediate.publishing[0].permalink, "https://www.facebook.com/photo/?fbid=confirmed-facebook-post");
   const beforeReviewOverride = providerCalls;
   const reviewOverride = await (await postRequest({ ...immediateInput, requiresApproval: true })).json();
   assert.equal(reviewOverride.post.status, "published", "Explicit Publish Now bypasses review workflow");
   assert.equal(reviewOverride.publishing[0].status, "completed");
-  assert.equal(providerCalls, beforeReviewOverride + 1);
+  assert.equal(providerCalls, beforeReviewOverride + 2);
   const future = await (await postRequest({ ...immediateInput, status: "scheduled", scheduledAt: nextScheduleSlot(new Date(Date.now() + 86400000), "UTC").toISOString() })).json();
   assert.equal(future.post.status, "scheduled");
   assert.equal((await db.find(schema.publishingJobs, { postId: future.post.id }))[0].status, "queued");

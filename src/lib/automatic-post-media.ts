@@ -1,5 +1,6 @@
 import { db } from "@/db";
-import { posts, mediaAssets, publishingJobs } from "@/db/schema";
+import { posts, mediaAssets } from "@/db/schema";
+import { queuePublishingJobs } from "./publishing-destinations";
 import { and, eq } from "@/db/filters";
 import { queueWorkspaceNotification } from "./notification-service";
 import { getWorkspacePublishing } from "./workspace-publishing";
@@ -49,8 +50,7 @@ export async function reconcileAutomaticPostMedia({ deadline, limit = 20, target
                 }, "/app/posts", true);
             }
             else {
-                for (const platform of post.platforms)
-                    await tx.insert(publishingJobs, { workspaceId: post.workspaceId, postId: post.id, platform, scheduledFor: post.scheduledAt!, idempotencyKey: `auto-media-${post.id}-${asset.id}-${platform}` }, { ignoreDuplicates: true });
+                await queuePublishingJobs(tx, post, post.scheduledAt!, "scheduled", destination => `auto-media-${post.id}-${asset.id}-${destination}`);
             }
             completed++;
             return { kind: asset.assetType, result: "ready" };

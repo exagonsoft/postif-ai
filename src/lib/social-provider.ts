@@ -45,7 +45,7 @@ export const providerState = z.object({
   createdAt: z.number(),
 });
 export type ProviderState = z.infer<typeof providerState>;
-export type ProviderResult = { status: "completed"; id: string | null } | { status: "processing"; state: ProviderState };
+export type ProviderResult = { status: "completed"; id: string | null; operationId?: string } | { status: "processing"; state: ProviderState };
 type Checkpoint = (state: ProviderState) => Promise<void>;
 const idResponse = z.object({ id: z.string().min(1) });
 const graphVersion = (credentials: CustomerCredentials) => {
@@ -224,9 +224,13 @@ export async function verifyCustomerConnection(platform: SocialPlatform, input: 
   return { ...identity, credentials: { ...credentials, accountId: identity.id } };
 }
 
-function textFor(post: PostsDocument, platform: SocialPlatform) {
+/** The exact text sent to a network, also used to recognize the post there after an interrupted send. */
+export function publicationText(post: PostsDocument, platform: SocialPlatform) {
   const variant = post.variants[platform];
-  const text = variant ? [variant.content, ...variant.hashtags.filter(tag => !variant.content.includes(tag))].join("\n") : post.baseContent;
+  return variant ? [variant.content, ...variant.hashtags.filter(tag => !variant.content.includes(tag))].join("\n") : post.baseContent;
+}
+function textFor(post: PostsDocument, platform: SocialPlatform) {
+  const text = publicationText(post, platform);
   if (!text.trim() || Array.from(text).length > SOCIAL_PLATFORM_SPECS[platform].maxChars) throw new SocialProviderError(`The ${SOCIAL_PLATFORM_SPECS[platform].name} text is empty or exceeds its character limit.`);
   return text;
 }
@@ -596,7 +600,7 @@ async function resume(platform: SocialPlatform, credentials: CustomerCredentials
       const reason = result.fail_reason && /^[a-z_]+$/.test(result.fail_reason) ? ` (${result.fail_reason})` : "";
       throw new SocialProviderError(`TikTok rejected the submission${reason}. Check its media, permissions and creator settings before retrying.`, 400, false, true);
     }
-    if (result.status === "PUBLISH_COMPLETE") return completed(result.publicaly_available_post_id?.[0] || null);
+    if (result.status === "PUBLISH_COMPLETE") return { status: "completed", id: result.publicaly_available_post_id?.[0] || null, operationId: state.id };
     if (result.status === "SEND_TO_USER_INBOX") {
       const next = { ...state, inboxDelivered: true };
       if (!state.inboxDelivered) await checkpoint(next);

@@ -1,11 +1,13 @@
 "use client";
 
 import { useAppLanguage } from "@/i18n/provider";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "./ToastProvider";
 import { formatScheduleInput, scheduleToISO } from "@/lib/schedule-time";
 import { ScheduleFields } from "./ScheduleFields";
+import { PublicationLinkActions, PublicationResults } from "./PublicationResults";
+import type { PublicationResult } from "@/lib/publication-view";
 import { SCHEDULE_SLOTS } from "@/lib/schedule-slots";
 import {
   Calendar as CalendarIcon,
@@ -40,14 +42,17 @@ interface PublishingJobItem {
   errorMessage: string | null;
   idempotencyKey: string;
   deliveryMode: "immediate" | "scheduled";
+  publication?: PublicationResult;
 }
 
 export function CalendarClient({
   posts,
   jobs,
+  memberRole = "owner",
 }: {
   posts: CalendarPost[];
   jobs: PublishingJobItem[];
+  memberRole?: string;
 }) {
   const { t, formatDate, formatNumber } = useAppLanguage();
   const displayStatus = (value: string) => ["draft","pending_approval","waiting_media","media_failed","approved","scheduled","publishing","published","failed","cancelled","blocked","queued","completed","pending","processing","uncertain","retrying"].includes(value) ? t(`customer.status.${value}`) : value;
@@ -65,6 +70,10 @@ export function CalendarClient({
   const [editContent, setEditContent] = useState("");
   const [editDate, setEditDate] = useState("");
   const [editStatus, setEditStatus] = useState("scheduled");
+
+  // Memoized: the results list starts over when it receives a different array.
+  const editingId = editingPost?.id;
+  const editingResults = useMemo(() => jobs.flatMap(job => job.postId === editingId && job.publication && job.status !== "cancelled" && (job.status !== "queued" || job.deliveryMode === "immediate") ? [job.publication] : []), [jobs, editingId]);
 
   const openEditor = (post: CalendarPost) => {
     setEditingPost(post);
@@ -360,7 +369,7 @@ export function CalendarClient({
                     <Clock className="h-4 w-4 text-cyan-400" />
                   )}
                   <span className="text-xs font-extrabold uppercase">
-                    {t("customer.text.320")}{job.id} • {job.platform}
+                    {t("customer.text.320")}{job.id} • {job.platform}{job.publication?.accountName && ` • ${job.publication.accountName}`}
                   </span>
                   <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-400">
                     {t("customer.text.321")}{" "} {job.idempotencyKey}
@@ -375,7 +384,8 @@ export function CalendarClient({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {job.status === "completed" && job.publication?.permalink && <PublicationLinkActions result={job.publication} />}
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
                     job.status === "failed"
@@ -411,7 +421,7 @@ export function CalendarClient({
       {/* Post Editor Modal */}
       {editingPost && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="surface-card w-full max-w-lg rounded-3xl p-6 shadow-2xl">
+          <div className="surface-card max-h-full w-full max-w-lg overflow-y-auto rounded-3xl p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
               <h3 className="text-base font-extrabold">{t("customer.text.325")}</h3>
               <button
@@ -474,6 +484,11 @@ export function CalendarClient({
                 </div>
               </div>
             </div>
+
+            {editingResults.length > 0 && <div className="mt-5 space-y-2">
+              <h4 className="text-xs font-bold">{t("publication.title")}</h4>
+              <PublicationResults results={editingResults} canPublish={memberRole !== "viewer"} canRetry={["owner", "admin", "approver"].includes(memberRole)} />
+            </div>}
 
             <div className="mt-6 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-4">
               <button

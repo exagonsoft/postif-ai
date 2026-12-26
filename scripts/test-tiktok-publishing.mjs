@@ -79,9 +79,9 @@ test("TikTok distinguishes inbox delivery from publication and preserves the che
 
 test("TikTok post IDs remain exact and are not replaced with the publish ID", async () => {
   data = '{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[7123456789012345678]}';
-  assert.deepEqual((await check(state)).result, { status: "completed", id: "7123456789012345678" });
+  assert.deepEqual((await check(state)).result, { status: "completed", id: "7123456789012345678", operationId: "operation" });
   data = '{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[]}';
-  assert.deepEqual((await check(state)).result, { status: "completed", id: null });
+  assert.deepEqual((await check(state)).result, { status: "completed", id: null, operationId: "operation" });
 });
 
 test("A provider-confirmed TikTok failure is terminal rather than an uncertain success", async () => {

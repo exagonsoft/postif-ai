@@ -11,7 +11,9 @@ import { formatScheduleInput, scheduleToISO } from "@/lib/schedule-time";
 import { ScheduleFields } from "./ScheduleFields";
 import { MediaDraftRunner } from "./MediaDraftRunner";
 import { AutomaticMediaSettings, AutomaticMedia } from "./AutomaticMediaSettings";
-import { ImmediatePublishingProgress, type ImmediatePublishingJob } from "./ImmediatePublishingProgress";
+import { DestinationAccounts, destinationAccounts, type DestinationAccount } from "./DestinationAccounts";
+import { PublicationResults } from "./PublicationResults";
+import { summarizePublication, type PublicationResult } from "@/lib/publication-view";
 import {
   Ban,
   CheckCircle2,
@@ -42,7 +44,8 @@ interface PostRecord {
   automaticMedia: AutomaticMedia;
   automaticMediaStatus: string | null;
   mediaDraft: boolean;
-  publishingIssues: { id: number; platform: string; status: string; errorMessage: string | null }[];
+  accountIds?: number[];
+  publications: PublicationResult[];
 }
 
 const STATUS_BADGES: Record<string, string> = {
@@ -90,7 +93,7 @@ function TikTokReviewEditor({ post, busy, onSave }: {
   </div>;
 }
 
-export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPostId = null }: { posts: PostRecord[]; isTeamWorkspace: boolean; memberRole: string; focusPostId?: number | null }) {
+export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPostId = null, accounts = [] }: { posts: PostRecord[]; accounts?: DestinationAccount[]; isTeamWorkspace: boolean; memberRole: string; focusPostId?: number | null }) {
   const { t, formatDate, formatNumber } = useAppLanguage();
   const displayStatus = (value: string) => ["draft","pending_approval","waiting_media","media_failed","approved","scheduled","publishing","published","failed","cancelled","all","queued","processing","ready","deleting"].includes(value) ? t(`customer.status.${value}`) : value;
 
@@ -101,7 +104,6 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [immediateJobs, setImmediateJobs] = useState<ImmediatePublishingJob[]>([]);
   const [reviewId, setReviewId] = useState<number | null>(focusPostId);
   const [dates, setDates] = useState<Record<number, string>>({});
   const [mediaSettings, setMediaSettings] = useState<Record<number, AutomaticMedia>>({});
@@ -138,7 +140,6 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
         return;
       }
       const immediate = extra?.status === "published" && data.publishing;
-      if (immediate) setImmediateJobs(current => [...current, ...data.publishing.filter((job: ImmediatePublishingJob) => ["queued", "processing", "blocked", "failed", "uncertain"].includes(job.status))]);
       const issue = immediate && data.publishing.find((job: { status: string }) => ["failed", "blocked", "uncertain"].includes(job.status));
       toast(t("customer.text.566"), data.post?.status === "pending_approval" ? (isTeamWorkspace ? t("customer.text.567") : t("customer.text.568")) : immediate ? (issue ? `${t("customer.publish.problem")} ${issue.errorMessage || ""}` : data.post?.status === "published" ? t("customer.publish.confirmed") : t("customer.publish.pending")) : data.post?.status === "scheduled" ? t("customer.text.569") : t("customer.text.570"), issue ? "error" : undefined);
       router.refresh();
@@ -151,7 +152,6 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
 
   return (
     <div className="space-y-6">
-      {immediateJobs.map(job => <ImmediatePublishingProgress key={job.id} job={job} />)}
       {/* Filter & Search Toolbar */}
       <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-4">
         <div className="flex flex-wrap gap-1.5">
@@ -199,7 +199,12 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
             {t("customer.text.575")}
           </div>
         ) : (
-          filtered.map((post) => (
+          filtered.map((post) => {
+            // Results appear once something was sent: a post waiting for its time has none yet.
+            const delivered = post.publications.some(result => result.status !== "queued" || result.deliveryMode === "immediate");
+            const partial = post.status === "failed" && summarizePublication(post.publications).outcome === "partial";
+            const choices = destinationAccounts(accounts, post.brandId, post.platforms, post.accountIds ?? []);
+            return (
             <div
               key={post.id}
               id={`post-${post.id}`}
@@ -209,10 +214,10 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                      STATUS_BADGES[post.status] || STATUS_BADGES.draft
+                      partial ? STATUS_BADGES.pending_approval : STATUS_BADGES[post.status] || STATUS_BADGES.draft
                     }`}
                   >
-                    {statusLabel(post.status)}
+                    {partial ? t("publication.outcome.partial") : statusLabel(post.status)}
                   </span>
                   <span className="text-xs font-semibold text-cyan-400">
                     {post.platforms.map((pl) => pl.toUpperCase()).join(" • ")}
@@ -236,12 +241,9 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
                 <p className="mt-2 text-xs text-[var(--text-muted)]">{post.requiresApproval ? (isTeamWorkspace ? t("customer.text.578") : t("customer.text.579")) : t("customer.text.460")} · {formatNumber(post.media.length)} {t("customer.text.581")}</p>
                 {post.automaticMedia && <p className="mt-2 text-xs text-violet-300">{t("customer.text.582")}{" "} {displayStatus(post.automaticMedia.kind)}: {post.automaticMediaStatus ? displayStatus(post.automaticMediaStatus) : t("customer.text.583")}</p>}
                 {post.status === "media_failed" && <p role="alert" className="mt-2 text-xs text-rose-400">{post.approvalNote || t("customer.text.584")}</p>}
-                {post.publishingIssues.length > 0 && <div role="alert" className="mt-3 space-y-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-                  <strong>{t("customer.postPublishingIssue")}</strong>
-                  {post.publishingIssues.map(issue => <p key={issue.id}>
-                    <span className="font-bold">{issue.platform.toUpperCase()} · {displayStatus(issue.status)}:</span>{" "}
-                    {issue.errorMessage || t("customer.status.failed")}
-                  </p>)}
+                {delivered && <div className="mt-4 space-y-2">
+                  <h4 className="text-xs font-bold">{t("publication.title")}</h4>
+                  <PublicationResults results={post.publications} canPublish={memberRole !== "viewer"} canRetry={["owner", "admin", "approver"].includes(memberRole)} />
                 </div>}
                 {post.status === "waiting_media" && post.mediaDraft && <MediaDraftRunner postId={post.id} disabled={memberRole === "viewer"} />}
                 <button onClick={() => setReviewId(reviewId === post.id ? null : post.id)} className="mt-2 text-xs font-bold text-cyan-400">{reviewId === post.id ? t("customer.text.585") : t("customer.text.586")}</button>
@@ -250,6 +252,8 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
                   {Object.keys(post.variants).length === 0 && <p className="whitespace-pre-wrap text-sm">{post.baseContent}</p>}
                   {post.media.map(asset => <MediaPreview key={asset.id} asset={asset} />)}
                   {!["published", "publishing"].includes(post.status) && <>
+                    {memberRole !== "viewer" && choices.rows.some(row => row.platform !== "tiktok" && row.options.length > 1) && <DestinationAccounts accounts={accounts} brandId={post.brandId} platforms={post.platforms} value={post.accountIds ?? []}
+                      disabled={busyId === post.id} onChange={accountIds => runPostAction(post.id, "update", { accountIds })} />}
                     {canReview && <label className="block text-sm">{isTeamWorkspace ? t("customer.text.458") : t("customer.text.459")}
                       <select disabled={busyId === post.id} value={post.requiresApproval ? "review" : "automatic"} onChange={event => runPostAction(post.id, "update", { requiresApproval: event.target.value === "review", ...(["pending_approval", "approved"].includes(post.status) ? { status: post.scheduledAt ? "scheduled" : "draft" } : {}) })} className="elevated-card mt-2 w-full rounded-xl p-3">
                         <option value="automatic">{t("customer.text.460")}</option><option value="review">{isTeamWorkspace ? t("customer.text.590") : t("customer.text.462")}</option>
@@ -324,7 +328,8 @@ export function PostsManagerClient({ posts, isTeamWorkspace, memberRole, focusPo
                 </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

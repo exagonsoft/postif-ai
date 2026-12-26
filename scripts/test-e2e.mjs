@@ -275,6 +275,23 @@ try {
   await waitFor(() => page.evaluate(`document.querySelector("[data-video-unavailable]")?.innerText === ${JSON.stringify(en["customer.mediaDraft.videoNeedsPlan"])}`), 10000, "Studio does not explain that video needs a paid plan");
   assert.equal(await page.evaluate(`[...document.querySelectorAll("input[name=studio-generation-media]")].filter(input => input.disabled).length`), 2, "Video and GIF must be disabled on Free");
 
+  // The Studio's two steps, without AI: setup, review, a saved draft, and back with everything kept.
+  assert.equal(await page.evaluate(`!!document.querySelector("[data-studio-review]")`), false, "Studio must open on Content Setup");
+  assert.ok(await page.evaluate(setValue("[data-studio-setup] input:not([type])", "E2E two steps")));
+  await click(page, "LinkedIn", "Studio channels");
+  await click(page, en["studioFlow.withoutAi"], "Studio setup");
+  await waitFor(() => page.evaluate(`!!document.querySelector("[data-studio-review] textarea")`), 5000, "Studio did not open Review & Publish");
+  await sleep(500);
+  assert.ok(await page.evaluate(`document.querySelector("[data-studio-review]").getBoundingClientRect().top >= 0`), "Step 2 must start at its top");
+  assert.ok(await page.evaluate(setValue("[data-studio-review] textarea", "Written in step two.")));
+  await page.evaluate(`document.querySelector('input[name="studio-action"][value="draft"]').click()`);
+  await waitFor(() => page.evaluate(`!!document.querySelector("[data-studio-confirm=draft]")`), 5000, "Choosing the draft action did not offer its confirmation");
+  await click(page, en["customer.text.473"], "Studio review");
+  await waitFor(() => page.evaluate(`!!document.querySelector("[data-draft-saved]") && !document.querySelector("[data-studio-overlay]")`), 10000, "The Studio did not confirm the saved draft");
+  await waitFor(async () => (await database.collection("posts").findOne({ workspaceId: workspace.id, title: "E2E two steps" }))?.baseContent === "Written in step two.", 10000, "Saving the draft from Step 2 did not record it");
+  await click(page, en["studioFlow.back"], "Studio review");
+  assert.equal(await page.evaluate(`document.querySelector("[data-studio-setup] input:not([type])").value`), "E2E two steps", "Going back must keep the setup");
+
   // The brand can be renamed after onboarding, from its profile page.
   await page.go(origin + "/app/brand");
   await waitFor(() => page.evaluate(`!!document.querySelector("[data-brand-name]")`), 10000, "Brand name field missing on the brand page");

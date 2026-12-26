@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { posts, brands, mediaAssets, publishingJobs, auditLogs, workspaces } from "@/db/schema";
+import { posts, brands, mediaAssets, publishingJobs, auditLogs, socialAccounts, workspaces } from "@/db/schema";
 import { and, eq, inArray } from "@/db/filters";
 import { canApprove, resolvePostState, WorkflowError } from "./post-policy";
 import { SOCIAL_PLATFORM_SPECS } from "./social-adapters";
@@ -13,6 +13,7 @@ import { getWorkspacePublishing } from "./workspace-publishing";
 import { createHash } from "node:crypto";
 import { mediaReservations } from "@/db/worker-schema";
 import { isScheduleSlot, SCHEDULE_SLOTS } from "./schedule-slots";
+import { pendingDestinations, queuePublishingJobs } from "./publishing-destinations";
 import { getTikTokPostAccount } from "./tiktok-post-account";
 import { hasCurrentTikTokConsent, TikTokOptionsError, validateTikTokConsent } from "./tiktok-post-options";
 import { tiktokPostInput, type TikTokPostOptions } from "./tiktok-post-types";
@@ -40,11 +41,12 @@ const fields = z.object({
         offeringId: z.string().max(40).optional(), cta: z.string().trim().max(120).optional(), endCard: z.boolean().optional() }).nullable().optional(),
     retryMedia: z.boolean().optional(),
     tiktokOptions: tiktokPostInput.optional(),
+    accountIds: z.array(z.number().int().positive()).max(50).optional(),
 });
 export function studioMediaKey(workspaceId: number, userId: number, key: string) {
     return createHash("sha256").update(`${workspaceId}:${userId}:${key}`).digest("hex");
 }
-export async function savePost(ctx: Context, raw: unknown, postId?: number, studioDraftKey?: string) {
+export async function savePost(ctx: Context, raw: unknown, postId?: number, studioDraftKey?: string, requestId?: string) {
     if (!["owner", "admin", "editor", "approver"].includes(ctx.role))
         throw new WorkflowError("Your role cannot modify posts.", 403);
     const parsed = fields.safeParse(raw);
@@ -52,11 +54,18 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
         throw new WorkflowError(parsed.error.issues[0]?.message || "Invalid post.");
     const body = parsed.data;
     const publishNow = body.status === "published";
-    if (studioDraftKey && (postId || body.status !== "draft" || !body.automaticMedia))
+    if (studioDraftKey && (body.status !== "draft" || !body.automaticMedia))
         throw new WorkflowError("A generated media draft requires a media type and draft status.");
     const studioKey = studioDraftKey ? studioMediaKey(ctx.workspaceId, ctx.userId, studioDraftKey) : null;
     const studioFingerprint = studioKey ? createHash("sha256").update(JSON.stringify(body)).digest("hex") : null;
+    const requestKey = requestId ? studioMediaKey(ctx.workspaceId, ctx.userId, `post:${requestId}`) : null;
     return db.transaction(async (tx) => {
+        if (requestKey) {
+            // The same click sent again (double click, lost answer): return what it already did.
+            await tx.find(workspaces, eq("id", ctx.workspaceId), { lock: true });
+            const [previous] = await tx.find(posts, { workspaceId: ctx.workspaceId, requestKey });
+            if (previous) return previous;
+        }
         if (studioKey) {
             await tx.find(workspaces, eq("id", ctx.workspaceId), { lock: true });
             const [reservation] = await tx.find(mediaReservations, { workspaceId: ctx.workspaceId, studioKey });
@@ -74,6 +83,9 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
             throw new WorkflowError("Post not found.", 404);
         if (existing?.mediaDraft && existing.status === "waiting_media" && body.status !== "cancelled" && !publishNow)
             throw new WorkflowError("Wait for media generation to finish before changing the draft.", 409);
+        // Studio may generate again in the same draft, but only once its media has failed (and its credits were returned).
+        if (studioKey && existing && !(existing.mediaDraft && existing.status === "media_failed"))
+            throw new WorkflowError("Only a draft whose media failed can generate it again.", 412);
         if (existing?.mediaDraft && body.retryMedia)
             throw new WorkflowError("Verify the provider before creating another media generation.", 409);
         const brandId = body.brandId ?? existing?.brandId ?? ctx.brandId;
@@ -86,6 +98,12 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
         if (media.length !== mediaIds.length || media.some(m => m.generationStatus !== "ready" || !m.storageKey))
             throw new WorkflowError("Attach only completed image or video uploads/generations from this workspace.");
         const platforms = [...new Set(body.platforms ?? existing?.platforms ?? ["linkedin"])];
+        // TikTok is bound to one account by its consent, so only the other networks take a selection here.
+        const requestedAccounts = [...new Set(body.accountIds ?? (existing?.brandId === brandId ? existing.accountIds : []) ?? [])];
+        const knownAccounts = requestedAccounts.length ? await tx.find(socialAccounts, { workspaceId: ctx.workspaceId, brandId, id: { $in: requestedAccounts } }) : [];
+        if (body.accountIds && knownAccounts.length !== requestedAccounts.length)
+            throw new WorkflowError("Choose publishing accounts connected to this brand.", 403);
+        const accountIds = knownAccounts.filter(account => account.platform !== "tiktok" && platforms.includes(account.platform)).map(account => account.id).sort((a, b) => a - b);
         const baseContent = body.baseContent ?? existing?.baseContent ?? "";
         const variants = body.variants ?? existing?.variants ?? {};
         const title = body.title ?? existing?.title ?? body.topic ?? "Untitled Post";
@@ -98,7 +116,7 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
         const topic = body.topic ?? existing?.topic ?? "";
         const mediaLanguage = body.mediaLanguage ?? existing?.mediaLanguage;
         const mediaSettingsChanged = !publishNow && (automaticMedia?.kind !== existing?.automaticMedia?.kind || automaticMedia?.brief !== existing?.automaticMedia?.brief || automaticMedia?.duration !== existing?.automaticMedia?.duration || automaticMedia?.offeringId !== existing?.automaticMedia?.offeringId || automaticMedia?.cta !== existing?.automaticMedia?.cta || automaticMedia?.endCard !== existing?.automaticMedia?.endCard || !!(existing && automaticMedia && (mediaLanguage !== existing.mediaLanguage || topic !== existing.topic || title !== existing.title || baseContent !== existing.baseContent || brandId !== existing.brandId || JSON.stringify(platforms) !== JSON.stringify(existing.platforms))));
-        let automaticMediaId = publishNow || mediaSettingsChanged ? null : existing?.automaticMediaId ?? null;
+        let automaticMediaId = publishNow || mediaSettingsChanged || studioKey ? null : existing?.automaticMediaId ?? null;
         if (mediaSettingsChanged && existing?.automaticMediaId) {
             const oldIndex = mediaIds.indexOf(existing.automaticMediaId);
             if (oldIndex >= 0)
@@ -130,7 +148,7 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
                 .some(key => tiktokOptions![key] !== existing.tiktokOptions![key])));
         const contentChanged = !!existing && (tiktokChoicesChanged || mediaSettingsChanged || !!body.retryMedia || title !== existing.title || baseContent !== existing.baseContent || brandId !== existing.brandId ||
             JSON.stringify(platforms) !== JSON.stringify(existing.platforms) || JSON.stringify(variants) !== JSON.stringify(existing.variants) ||
-            JSON.stringify(mediaIds) !== JSON.stringify(existing.mediaIds) || requiresApproval !== existing.requiresApproval);
+            JSON.stringify(mediaIds) !== JSON.stringify(existing.mediaIds) || JSON.stringify(accountIds) !== JSON.stringify(existing.accountIds ?? []) || requiresApproval !== existing.requiresApproval);
         const now = new Date();
         const state = resolvePostState({
             requested: body.status ?? (["waiting_media", "media_failed"].includes(existing?.status || "") ? (requiresApproval ? "pending_approval" : "scheduled") : contentChanged && existing?.approvedAt ? "pending_approval" : existing?.status) ?? "draft", previous: existing?.status,
@@ -199,7 +217,8 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
                 throw new WorkflowError("Monthly publishing limit reached.", 403);
         }
         const values = {
-            brandId, title, baseContent, platforms, variants, mediaIds, requiresApproval, automaticMedia, automaticMediaId, tiktokOptions,
+            brandId, title, baseContent, platforms, variants, mediaIds, accountIds, requiresApproval, automaticMedia, automaticMediaId, tiktokOptions,
+            ...(requestKey ? { requestKey } : {}),
             ...(mediaLanguage ? { mediaLanguage } : {}),
             topic: body.topic ?? existing?.topic ?? "", contentType: body.contentType ?? existing?.contentType ?? "Educational Post",
             tone: body.tone ?? existing?.tone ?? "Professional",
@@ -210,7 +229,7 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
             timezone: body.timezone ?? existing?.timezone ?? "UTC", notifyOnPublish: body.notifyOnPublish ?? existing?.notifyOnPublish ?? true,
             approvedAt: state.approved ? existing?.approvedAt ?? now : null,
             approvedBy: state.approved ? existing?.approvedBy ?? ctx.userId : null,
-            approvalNote: body.approvalNote ?? existing?.approvalNote ?? null, updatedAt: now,
+            approvalNote: body.approvalNote ?? (studioKey ? null : existing?.approvalNote) ?? null, updatedAt: now,
         };
         const [post] = existing
             ? await tx.update(posts, eq("id", existing.id), values)
@@ -222,18 +241,12 @@ export async function savePost(ctx: Context, raw: unknown, postId?: number, stud
         }
         await tx.update(publishingJobs, and(eq("postId", post.id), inArray("status", ["queued", "blocked", "retrying", "failed"])), { status: "cancelled" });
         if (post.status === "cancelled") await releasePublishingReservation(ctx.workspaceId, post.id, tx);
-        if (["scheduled", "publishing"].includes(post.status) && post.scheduledAt) {
-            for (const platform of platforms)
-                await tx.insert(publishingJobs, {
-                    workspaceId: ctx.workspaceId,
-                    postId: post.id,
-                    platform,
-                    scheduledFor: post.scheduledAt,
-                    deliveryMode: body.status === "published" ? "immediate" : "scheduled",
-                    ...(platform === "tiktok" && tiktokOptions ? { socialAccountId: tiktokOptions.accountId } : {}),
-                    idempotencyKey: `post-${post.id}-${platform}-${crypto.randomUUID()}`,
-                });
-        }
+        // A post that reached some channels keeps those publications: only the remaining channels can be sent.
+        if (existing && !["draft", "cancelled"].includes(post.status) && !(await pendingDestinations(tx, post)).length)
+            throw new WorkflowError("This post is already published on every selected channel. Duplicate it to publish again.", 409);
+        if (["scheduled", "publishing"].includes(post.status) && post.scheduledAt)
+            await queuePublishingJobs(tx, post, post.scheduledAt, body.status === "published" ? "immediate" : "scheduled",
+                destination => `post-${post.id}-${destination}-${crypto.randomUUID()}`);
         if (post.status === "pending_approval" && (existing?.status !== "pending_approval" || contentChanged)) {
             await notifyWorkspace(tx, ctx.workspaceId, "approval_requested", publishing.isTeamWorkspace
                 ? { titleKey: "notify.approval.teamTitle", messageKey: "notify.approval.teamMessage", values: { post: post.title } }

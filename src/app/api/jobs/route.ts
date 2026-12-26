@@ -4,13 +4,22 @@ import { publishingJobs, posts, mediaAssets } from "@/db/schema";
 import { and, eq, inArray } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { canApprove, isPublishable, WorkflowError } from "@/lib/post-policy";
-import { processDuePosts, processImmediatePost } from "@/lib/publishing-worker";
+import { processDuePosts, processImmediatePost, reconcilePublications } from "@/lib/publishing-worker";
+import { publicationResults } from "@/lib/publication-results";
 import { getTikTokPostAccount } from "@/lib/tiktok-post-account";
 import { hasCurrentTikTokConsent } from "@/lib/tiktok-post-options";
-export async function GET() {
+export async function GET(req?: Request) {
     const ctx = await getAuthContext();
     if (!ctx?.workspace)
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const requested = req ? new URL(req.url).searchParams.get("postId") : null;
+    if (requested !== null) {
+        const postId = Number(requested);
+        if (!Number.isSafeInteger(postId) || postId < 1) return NextResponse.json({ error: "Invalid post ID." }, { status: 400 });
+        const [post] = await db.find(posts, { id: postId, workspaceId: ctx.workspace.id });
+        if (!post) return NextResponse.json({ error: "Post not found." }, { status: 404 });
+        return NextResponse.json({ ok: true, postStatus: post.status, publications: await publicationResults(ctx.workspace.id, { postId }) });
+    }
     const jobs = await db.find(publishingJobs, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } });
     return NextResponse.json({ ok: true, jobs: jobs.map(({ encryptedProviderState, ...job }) => ({ ...job, hasProviderState: !!encryptedProviderState })) });
 }
@@ -20,14 +29,18 @@ export async function POST(req: Request) {
         if (!ctx?.workspace)
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         const body = await req.json();
-        if (body.action === "check_immediate") {
+        if (["check_immediate", "check_publication"].includes(body.action)) {
             if (!["owner", "admin", "editor", "approver"].includes(ctx.memberRole))
                 return NextResponse.json({ error: "Publishing permission required." }, { status: 403 });
-            const [job] = await db.find(publishingJobs, { id: Number(body.jobId), workspaceId: ctx.workspace.id, deliveryMode: "immediate" });
+            const [job] = await db.find(publishingJobs, { id: Number(body.jobId), workspaceId: ctx.workspace.id, ...(body.action === "check_immediate" ? { deliveryMode: "immediate" } : {}) });
             if (!job) throw new WorkflowError("Job not found.", 404);
-            await processImmediatePost(ctx.workspace.id, job.postId, job.id);
+            // Continues an immediate publication, then completes its result. Neither sends a destination again.
+            if (job.deliveryMode === "immediate" && ["queued", "processing", "completed"].includes(job.status)) await processImmediatePost(ctx.workspace.id, job.postId, job.id);
+            await reconcilePublications({ workspaceId: ctx.workspace.id, jobId: job.id, limit: 1, force: body.force === true });
+            const [publication] = await publicationResults(ctx.workspace.id, { id: job.id });
             const [updated] = await db.find(publishingJobs, { id: job.id, workspaceId: ctx.workspace.id });
-            return NextResponse.json({ ok: true, status: updated.status, errorMessage: updated.errorMessage });
+            const [post] = await db.find(posts, { id: job.postId, workspaceId: ctx.workspace.id });
+            return NextResponse.json({ ok: true, status: updated.status, errorMessage: updated.errorMessage, postStatus: post?.status, publication: publication ?? null });
         }
         if (!canApprove(ctx.memberRole))
             return NextResponse.json({ error: "Publishing permission required." }, { status: 403 });
@@ -55,7 +68,8 @@ export async function POST(req: Request) {
                 return job;
             });
             if (jobToRetry.deliveryMode === "immediate") await processImmediatePost(ctx.workspace.id, jobToRetry.postId, jobToRetry.id);
-            return NextResponse.json({ ok: true });
+            const [publication] = await publicationResults(ctx.workspace.id, { id: jobToRetry.id });
+            return NextResponse.json({ ok: true, publication: publication ?? null });
         }
         throw new WorkflowError("Invalid job action.");
     }

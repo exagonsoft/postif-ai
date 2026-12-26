@@ -188,6 +188,9 @@ export async function initializeDatabase() {
   await database.collection("login_attempts").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await database.collection("social_oauth_attempts").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   await database.collection("publishing_jobs").createIndex({ status: 1, scheduledFor: 1 });
+  // Partial: documents saved before these fields existed are not part of the index and stay as they are.
+  await database.collection("publishing_jobs").createIndex({ destinationKey: 1 }, { unique: true, partialFilterExpression: { destinationKey: { $type: "string" } } });
+  await database.collection("posts").createIndex({ requestKey: 1 }, { unique: true, partialFilterExpression: { requestKey: { $type: "string" } } });
   await database.collection("notification_deliveries").createIndex({ status: 1, availableAt: 1 });
   await database.collection("media_assets").createIndex({ generationStatus: 1, id: 1 });
 }

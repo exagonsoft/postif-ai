@@ -349,6 +349,26 @@ try {
   assert.equal((await db.find(schema.workspaces, { id: workspaceId }))[0].aiCreditsBalance, beforeWrongFormat.aiCreditsBalance);
   assert.equal((await db.find(schema.publishingJobs, { postId: failedDraft.id })).length, 0);
   imageOutput = png;
+  // Studio retries failed media in the same draft: no second post, one new reservation, and only the retry is charged.
+  const postsBeforeRetry = (await db.find(schema.posts, { workspaceId })).length;
+  const retryPair = await Promise.all([1, 2].map(() => draftRequest("image", "studio-retry-request-123", { postId: failedDraft.id })));
+  assert.deepEqual(retryPair.map(response => response.status), [200, 200]);
+  const [retriedDraft, retryReplay] = await Promise.all(retryPair.map(response => response.json()));
+  assert.equal(retriedDraft.post.id, failedDraft.id);
+  assert.equal(retriedDraft.post.status, "waiting_media");
+  assert.equal(retriedDraft.post.approvalNote, null, "The earlier failure is not shown during the retry");
+  assert.notEqual(retriedDraft.mediaAssetId, wrongFormat.mediaAssetId);
+  assert.equal(retryReplay.mediaAssetId, retriedDraft.mediaAssetId, "A repeated retry reserves media once");
+  assert.equal((await db.find(schema.posts, { workspaceId })).length, postsBeforeRetry, "Retrying media does not create another post");
+  assert.equal((await db.find(schema.workspaces, { id: workspaceId }))[0].aiCreditsBalance, beforeWrongFormat.aiCreditsBalance - 40);
+  assert.equal((await draftRequest("image", "studio-retry-while-running", { postId: failedDraft.id })).status, 409, "Running media cannot be started twice");
+  await advanceDraft(failedDraft.id);
+  await db.update(mediaReservations, { assetId: retriedDraft.mediaAssetId }, { nextCheckAt: new Date(0) });
+  const retryDone = await (await advanceDraft(failedDraft.id)).json();
+  assert.equal(retryDone.mediaAssetId, retriedDraft.mediaAssetId, "Advancing follows the newest attempt");
+  assert.equal(retryDone.post.status, "draft");
+  assert.deepEqual(retryDone.post.mediaIds, [retriedDraft.mediaAssetId]);
+  assert.equal((await draftRequest("image", "studio-retry-when-ready", { postId: failedDraft.id })).status, 412, "A finished draft is not generated again in place");
   await setTestSubscription(workspaceId, "starter_byok");
   const byokVideo = await mediaPreflight(new Request(`https://example.test/api/media/generate?kind=video&brandId=${brandId}`));
   assert.equal(byokVideo.status, 409);

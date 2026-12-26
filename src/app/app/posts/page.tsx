@@ -3,7 +3,8 @@ import React from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { posts, mediaAssets, publishingJobs } from "@/db/schema";
+import { posts, mediaAssets, publishingJobs, socialAccounts } from "@/db/schema";
+import { presentPublications } from "@/lib/publication-results";
 import { eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { PostsManagerClient } from "@/components/PostsManagerClient";
@@ -17,12 +18,14 @@ export default async function PostsPage({ searchParams }: { searchParams?: Promi
     if (!ctx || !ctx.workspace) {
         redirect("/login");
     }
-    const [postIdValue, wsPosts, assets, jobs] = await Promise.all([
+    const [postIdValue, wsPosts, assets, jobs, accounts] = await Promise.all([
       searchParams?.then(params => params.postId),
       db.find(posts, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } }),
       db.find(mediaAssets, eq("workspaceId", ctx.workspace.id), {}),
-      db.find(publishingJobs, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } }),
+      db.find(publishingJobs, { workspaceId: ctx.workspace.id, status: { $ne: "cancelled" } }, { sort: { id: 1 } }),
+      db.find(socialAccounts, { workspaceId: ctx.workspace.id, status: "connected" }, { sort: { id: 1 } }),
     ]);
+    const publications = Map.groupBy(await presentPublications(ctx.workspace.id, jobs), result => result.postId);
     const parsedPostId = Number(postIdValue);
     const focusPostId = Number.isSafeInteger(parsedPostId) && parsedPostId > 0 ? parsedPostId : null;
     const { isTeamWorkspace } = await getWorkspacePublishing(ctx.workspace.id);
@@ -41,7 +44,7 @@ export default async function PostsPage({ searchParams }: { searchParams?: Promi
         </Link>
       </div>
 
-      <PostsManagerClient isTeamWorkspace={isTeamWorkspace} memberRole={ctx.memberRole} focusPostId={focusPostId} posts={wsPosts.map((p) => ({
+      <PostsManagerClient isTeamWorkspace={isTeamWorkspace} memberRole={ctx.memberRole} focusPostId={focusPostId} accounts={accounts.map(({ id, brandId, platform, accountName, handle }) => ({ id, brandId, platform, accountName, handle }))} posts={wsPosts.map((p) => ({
             id: p.id,
             brandId: p.brandId,
             title: p.title,
@@ -60,9 +63,8 @@ export default async function PostsPage({ searchParams }: { searchParams?: Promi
             automaticMedia: p.automaticMedia,
             automaticMediaStatus: assets.find(asset => asset.id === p.automaticMediaId)?.generationStatus || null,
             mediaDraft: !!p.mediaDraft,
-            publishingIssues: jobs.filter(job => job.postId === p.id && ["failed", "blocked", "uncertain"].includes(job.status)).map(job => ({
-              id: job.id, platform: job.platform, status: job.status, errorMessage: job.errorMessage,
-            })),
+            accountIds: p.accountIds ?? [],
+            publications: publications.get(p.id) ?? [],
             media: assets.filter(asset => p.mediaIds.includes(asset.id)).map(asset => ({ id: asset.id, title: asset.title, assetType: asset.assetType, mimeType: asset.mimeType, url: `/api/media/${asset.id}/content`, generationStatus: asset.generationStatus })),
         }))}/>
     </div>);

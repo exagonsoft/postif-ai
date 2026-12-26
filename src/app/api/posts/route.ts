@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { posts, publishingJobs } from "@/db/schema";
+import { posts } from "@/db/schema";
 import { and, eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { savePost, studioMediaKey } from "@/lib/post-workflow";
@@ -10,9 +10,11 @@ import { cancelQueuedMedia, refreshPendingMedia } from "@/lib/media-generation";
 import { assertBrandEntitlement, releasePublishingReservation, retainPublishedUsage } from "@/lib/entitlements";
 import { reconcileAutomaticPostMedia } from "@/lib/automatic-post-media";
 import { processImmediatePost } from "@/lib/publishing-worker";
+import { publicationResults } from "@/lib/publication-results";
 import { z } from "zod";
 import { mediaDiagnostic } from "@/lib/media-diagnostics";
 import { mediaReservations } from "@/db/worker-schema";
+const requestId = z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/);
 export const maxDuration = 30;
 export async function GET(req: Request) {
     const ctx = await getAuthContext();
@@ -41,7 +43,8 @@ export async function POST(req: Request) {
                 throw new WorkflowError("Invalid post ID.");
             const [post] = await db.find(posts, { id: body.postId, workspaceId: ctx.workspace.id });
             if (!post) throw new WorkflowError("Post not found.", 404);
-            const [reservation] = await db.find(mediaReservations, { workspaceId: ctx.workspace.id, studioPostId: post.id });
+            // A draft whose media was retried has one reservation per attempt: the newest is the current one.
+            const [reservation] = await db.find(mediaReservations, { workspaceId: ctx.workspace.id, studioPostId: post.id }, { sort: { id: -1 }, limit: 1 });
             if (!reservation) throw new WorkflowError("Media draft reservation not found.", 404);
             await assertBrandEntitlement(ctx.workspace.id, post.brandId);
             if (post.mediaDraft && post.status === "waiting_media" && post.automaticMediaId === reservation.assetId) {
@@ -54,9 +57,10 @@ export async function POST(req: Request) {
             return NextResponse.json({ ok: true, post: current, mediaAssetId: reservation.assetId });
         }
         if (body.action === "create_media_draft") {
-            const key = z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/).safeParse(req.headers.get("Idempotency-Key"));
+            const key = requestId.safeParse(req.headers.get("Idempotency-Key"));
             if (!key.success) throw new WorkflowError("A valid idempotency key is required.");
-            const post = await savePost(context, { ...body, status: "draft" }, undefined, key.data);
+            if (body.postId !== undefined && (!Number.isSafeInteger(body.postId) || body.postId < 1)) throw new WorkflowError("Invalid post ID.");
+            const post = await savePost(context, { ...body, status: "draft" }, body.postId, key.data);
             const [reservation] = await db.find(mediaReservations, { workspaceId: ctx.workspace.id, studioKey: studioMediaKey(ctx.workspace.id, ctx.user.id, key.data) });
             if (!reservation) throw new Error("Media draft reservation not found.");
             mediaDiagnostic("draft", { kind: post.automaticMedia?.kind || "completed", result: post.status });
@@ -65,19 +69,20 @@ export async function POST(req: Request) {
         if (body.action === "create" || body.action === "update") {
             if (body.action === "update" && !Number.isSafeInteger(body.postId))
                 throw new WorkflowError("Invalid post ID.");
-            let post = await savePost(context, body, body.action === "update" ? body.postId : undefined);
-            if (body.status === "published" && post.status === "publishing") {
+            const key = requestId.safeParse(req.headers.get("Idempotency-Key"));
+            let post = await savePost(context, body, body.action === "update" ? body.postId : undefined, undefined, key.success ? key.data : undefined);
+            if (body.status === "published" && ["publishing", "published", "failed"].includes(post.status)) {
                 try {
-                    await processImmediatePost(ctx.workspace.id, post.id);
+                    // The Studio asks for each destination on its own, to show its real progress.
+                    if (body.deferPublishing !== true && post.status === "publishing") await processImmediatePost(ctx.workspace.id, post.id);
                 } catch {
                     console.error("Immediate publishing interrupted", { postId: post.id });
                     return NextResponse.json({ error: "Post saved, but publishing could not be confirmed. Check the calendar and the platform before trying again." }, { status: 500 });
                 }
                 [post] = await db.find(posts, { id: post.id, workspaceId: ctx.workspace.id });
-                const jobs = await db.find(publishingJobs, { postId: post.id, workspaceId: ctx.workspace.id, deliveryMode: "immediate", status: { $ne: "cancelled" } }, { sort: { id: 1 } });
-                return NextResponse.json({ ok: true, post, publishing: jobs.map(({ id, platform, status, errorMessage }) => ({ id, platform, status, errorMessage })) });
+                return NextResponse.json({ ok: true, post, publishing: await publicationResults(ctx.workspace.id, { postId: post.id }) });
             }
-            return NextResponse.json({ ok: true, post });
+            return NextResponse.json({ ok: true, post, ...(post.status === "scheduled" ? { publishing: await publicationResults(ctx.workspace.id, { postId: post.id }) } : {}) });
         }
         if (ctx.memberRole === "viewer")
             throw new WorkflowError("Your role cannot modify posts.", 403);
@@ -89,7 +94,7 @@ export async function POST(req: Request) {
                     title: `${post.title} (Copy)`, brandId: post.brandId, topic: post.topic, baseContent: post.baseContent,
                     contentType: post.contentType, tone: post.tone, platforms: post.platforms, variants: post.variants,
                     mediaIds: post.automaticMedia ? post.mediaIds.filter(id => id !== post.automaticMediaId) : post.mediaIds,
-                    automaticMedia: post.automaticMedia, mediaLanguage: post.mediaLanguage, notifyOnPublish: post.notifyOnPublish, status: "draft",
+                    automaticMedia: post.automaticMedia, mediaLanguage: post.mediaLanguage, accountIds: post.accountIds ?? [], notifyOnPublish: post.notifyOnPublish, status: "draft",
                 }) });
         if (body.action === "delete") {
             await db.transaction(async (tx) => {

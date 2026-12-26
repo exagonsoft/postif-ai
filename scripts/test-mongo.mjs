@@ -154,6 +154,7 @@ try {
   await run("scripts/test-trial-credits-mongo.mjs");
   await run("scripts/test-agent-plan-mongo.mjs");
   await run("scripts/test-post-metrics-mongo.mjs");
+  await run("scripts/test-publication-results-mongo.mjs");
   await run("scripts/test-brand-intelligence-mongo.mjs");
   await run("scripts/test-social-managed-mongo.mjs");
   if (!process.argv.includes("--managed-social")) {

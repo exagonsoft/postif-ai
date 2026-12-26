@@ -6,6 +6,7 @@ import { posts, publishingJobs } from "@/db/schema";
 import { eq } from "@/db/filters";
 import { getAuthContext } from "@/lib/auth";
 import { CalendarClient } from "@/components/CalendarClient";
+import { presentPublications } from "@/lib/publication-results";
 export const dynamic = "force-dynamic";
 export default async function ContentCalendarPage() {
   const { t } = await getServerI18n();
@@ -18,6 +19,7 @@ export default async function ContentCalendarPage() {
         db.find(posts, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } }),
         db.find(publishingJobs, eq("workspaceId", ctx.workspace.id), { sort: { createdAt: -1 } }),
     ]);
+    const publications = new Map((await presentPublications(ctx.workspace.id, wsJobs)).map(result => [result.id, result]));
     return (<div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -28,7 +30,7 @@ export default async function ContentCalendarPage() {
         </p>
       </div>
 
-      <CalendarClient posts={wsPosts.map((p) => ({
+      <CalendarClient memberRole={ctx.memberRole} posts={wsPosts.map((p) => ({
             id: p.id,
             title: p.title,
             baseContent: p.baseContent,
@@ -47,6 +49,7 @@ export default async function ContentCalendarPage() {
             errorMessage: j.errorMessage,
             idempotencyKey: j.idempotencyKey,
             deliveryMode: j.deliveryMode ?? "scheduled",
+            publication: publications.get(j.id),
         }))}/>
     </div>);
 }

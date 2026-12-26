@@ -121,7 +121,8 @@ try {
   assert.equal(soloDefault.post.requiresApproval, false);
   assert.equal(soloDefault.post.status, "scheduled", "Solo users should not need approval, even with a pending invitation");
   const soloStudio = await (await fetch(origin + "/app/studio", { headers: { Cookie: cookie } })).text();
-  assert.ok(renderedHtml(soloStudio).includes("Let me review first")); assert.ok(!renderedHtml(soloStudio).includes("Request Approval"));
+  // The publishing options are Step 2, which the browser opens; test-studio-media covers their text. Here: what the page passes.
+  assert.match(soloStudio, /isTeamWorkspace\\?":false/);
   const { data: created } = await request("/api/posts", cookie, input);
   const id = created.post.id;
   assert.equal(created.post.status, "pending_approval");
@@ -133,7 +134,7 @@ try {
   const { data: teamDefault } = await request("/api/posts", cookie, { ...defaultInput, title: "Team default approval" });
   assert.equal(teamDefault.post.requiresApproval, true); assert.equal(teamDefault.post.status, "pending_approval");
   const teamStudio = await (await fetch(origin + "/app/studio", { headers: { Cookie: cookie } })).text();
-  assert.ok(renderedHtml(teamStudio).includes("Team publishing permission")); assert.ok(renderedHtml(teamStudio).includes("Request Approval"));
+  assert.match(teamStudio, /isTeamWorkspace\\?":true/);
   await db.update(schema.workspaceMembers, { workspaceId: user.workspaceId, userId: other.userId }, { role: "editor" });
   await request("/api/auth", other.cookie, { action: "switch_workspace", workspaceId: user.workspaceId });
   await request("/api/onboarding", other.cookie, { action: "complete", workspaceName: "Not the owner" }, 403);

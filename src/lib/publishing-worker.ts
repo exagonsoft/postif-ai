@@ -4,12 +4,25 @@ import { increment } from "@/db/filters";
 import { isPublishable, WorkflowError } from "./post-policy";
 import { queueWorkspaceNotification } from "./notification-service";
 import { encryptSecret, decryptSecret } from "./crypto";
-import { customerCredentials, providerState, publishToCustomerAccount, SocialProviderError, type ProviderState } from "./social-provider";
+import { customerCredentials, providerState, publishToCustomerAccount, SocialProviderError, type CustomerCredentials, type ProviderState } from "./social-provider";
 import { SOCIAL_PLATFORM_SPECS, type SocialPlatform } from "./social-adapters";
 import { assertPublishingEntitlement, consumePublishingReservation, releasePublishingReservation } from "./entitlements";
 import { hasTime, type WorkerOptions } from "./worker-budget";
 import { withWorkerDeadline } from "./worker-network";
 import { getTikTokPostAccount } from "./tiktok-post-account";
+import { attachPublicationLink, reconcilePublicationResults, recordPublication, uncertainFields } from "./publication-results";
+import { DELIVERED } from "./publishing-destinations";
+
+/** Immediate publications follow the open page; after this long without it the worker takes over. */
+const ABANDONED_MS = 5 * 60000;
+const resultsHref = (postId: number) => `/app/posts?postId=${postId}`;
+
+/** The first link check is part of the publication; if it cannot finish now, reconciliation continues it. */
+async function finishLink(jobId: number, deadline: number, credentials: CustomerCredentials) {
+  if (!hasTime(deadline, 3000)) return;
+  try { await attachPublicationLink(jobId, deadline - 1000, credentials); }
+  catch { console.error("Publication link was not saved", { jobId }); }
+}
 
 async function updatePostResult(postId: number) {
   await db.transaction(async tx => {
@@ -17,10 +30,10 @@ async function updatePostResult(postId: number) {
     if (!post || !isPublishable(post)) return;
     const jobs = await tx.find(publishingJobs, { postId, status: { $ne: "cancelled" } });
     if (jobs.length && jobs.every(job => job.status === "completed")) {
-      await tx.update(posts, { id: postId }, { status: "published", publishedAt: new Date(), updatedAt: new Date() });
+      await tx.update(posts, { id: postId }, { status: "published", publishedAt: new Date(Math.max(...jobs.map(job => job.executedAt?.getTime() ?? Date.now()))), updatedAt: new Date() });
       await consumePublishingReservation(post.workspaceId, post.id, tx);
       await tx.update(workspaces, { id: post.workspaceId }, { postsPublishedThisMonth: increment(1) });
-      if (post.notifyOnPublish) await queueWorkspaceNotification(tx, `published:${post.id}`, post.workspaceId, "publish_success", { titleKey: "notify.published.title", messageKey: "notify.published.message", values: { post: post.title } }, "/app/calendar");
+      if (post.notifyOnPublish) await queueWorkspaceNotification(tx, `published:${post.id}`, post.workspaceId, "publish_success", { titleKey: "notify.published.title", messageKey: "notify.published.message", values: { post: post.title } }, resultsHref(post.id));
     } else if (jobs.some(job => ["processing", "queued", "retrying", "uncertain"].includes(job.status))) {
       await tx.update(posts, { id: postId }, { status: "publishing", updatedAt: new Date() });
     } else if (jobs.some(job => ["failed", "blocked"].includes(job.status))) {
@@ -36,17 +49,20 @@ async function updatePostResult(postId: number) {
 export async function processDuePosts(workspaceId?: number, { deadline = Date.now() + 20000, limit = 5 }: WorkerOptions = {}) {
   return db.withLease("social-publishing", async () => {
     const scope = workspaceId ? { workspaceId } : {};
-    const finalizing = await db.find(posts, { ...scope, status: "publishing", deliveryMode: { $ne: "immediate" } }, { projection: { id: 1 }, limit: 10, sort: { updatedAt: 1 } });
+    const finalizing = await db.find(posts, { ...scope, status: "publishing", $or: [{ deliveryMode: { $ne: "immediate" } }, { updatedAt: { $lte: new Date(Date.now() - ABANDONED_MS) } }] }, { projection: { id: 1 }, limit: 10, sort: { updatedAt: 1 } });
     for (const post of finalizing) {
       if (!hasTime(deadline)) break;
       await updatePostResult(post.id);
     }
-    const interrupted = await db.find(publishingJobs, { ...scope, deliveryMode: { $ne: "immediate" }, status: "processing", encryptedProviderState: null, startedAt: { $lte: new Date(Date.now() - 120000) } }, { limit: 20 });
+    const interrupted = await db.find(publishingJobs, { ...scope, status: "processing", encryptedProviderState: null, startedAt: { $lte: new Date(Date.now() - 120000) } }, { limit: 20 });
     for (const job of interrupted) {
-      await db.update(publishingJobs, { id: job.id, status: "processing" }, { status: "uncertain", errorMessage: "Worker stopped during a provider request. Check the platform before rescheduling." });
+      await db.update(publishingJobs, { id: job.id, status: "processing" }, { ...uncertainFields(), errorMessage: "Worker stopped during a provider request. Check the platform before rescheduling." });
       await updatePostResult(job.postId);
     }
-    return processPublishingJobs({ ...scope, deliveryMode: { $ne: "immediate" } }, deadline, limit, false);
+    const processed = await processPublishingJobs({ ...scope, deliveryMode: { $ne: "immediate" } }, deadline, limit, false);
+    // "Publish now" whose page was closed or lost its connection: the person already asked for it, so it is finished here.
+    const abandoned = new Date(Date.now() - ABANDONED_MS);
+    return processed + await processPublishingJobs({ ...scope, deliveryMode: "immediate", $and: [{ $or: [{ startedAt: null, createdAt: { $lte: abandoned } }, { startedAt: { $lte: abandoned } }] }] }, deadline, limit - processed, true);
   }, 0);
 }
 
@@ -54,11 +70,16 @@ export async function processImmediatePost(workspaceId: number, postId: number, 
   const scope = { workspaceId, postId, deliveryMode: "immediate", ...(jobId ? { id: jobId } : {}) };
   const interrupted = await db.find(publishingJobs, { ...scope, status: "processing", encryptedProviderState: null, startedAt: { $lte: new Date(Date.now() - 120000) } });
   for (const job of interrupted) {
-    await db.update(publishingJobs, { id: job.id, status: "processing", encryptedProviderState: null, startedAt: job.startedAt }, { status: "uncertain", errorMessage: "Publishing was interrupted. Check the platform before creating a new post." });
+    await db.update(publishingJobs, { id: job.id, status: "processing", encryptedProviderState: null, startedAt: job.startedAt }, { ...uncertainFields(), errorMessage: "Publishing was interrupted. Check the platform before creating a new post." });
   }
   const processed = await processPublishingJobs(scope, Date.now() + 25000, jobId ? 1 : 8, true);
   await updatePostResult(postId);
   return processed;
+}
+
+/** Links that were not ready and sends with an unknown outcome, for scheduled and immediate publications alike. */
+export function reconcilePublications(options: { deadline?: number; limit?: number; workspaceId?: number; jobId?: number; force?: boolean } = {}) {
+  return reconcilePublicationResults({ ...options, onConfirmed: updatePostResult });
 }
 
 async function processPublishingJobs(scope: object, deadline: number, limit: number, immediate: boolean) {
@@ -77,22 +98,27 @@ async function processPublishingJobs(scope: object, deadline: number, limit: num
         const selectedAccountId = job.socialAccountId ?? (job.platform === "tiktok" ? post.tiktokOptions?.accountId : undefined);
         const account = selectedAccountId ? accounts.find(account => account.id === selectedAccountId) : accounts.length === 1 ? accounts[0] : undefined;
         if (!account) {
-          await tx.update(publishingJobs, { id: job.id }, { status: job.encryptedProviderState ? "uncertain" : "blocked", errorMessage: job.encryptedProviderState ? "The connection for an in-progress operation is unavailable. Check the platform before creating a new post." : accounts.length > 1 ? "Multiple accounts match this brand/platform. Keep exactly one connected account before retrying." : "Connect your own platform credentials for this brand before retrying." });
+          await tx.update(publishingJobs, { id: job.id }, { ...(job.encryptedProviderState ? uncertainFields() : { status: "blocked" }), errorMessage: job.encryptedProviderState ? "The connection for an in-progress operation is unavailable. Check the platform before creating a new post." : selectedAccountId ? "The selected account is not connected. Reconnect it before retrying." : accounts.length > 1 ? "Multiple accounts match this brand/platform. Choose the account in the post before publishing it." : "Connect your own platform credentials for this brand before retrying." });
+          return { job, post: null, account: null };
+        }
+        const siblings = await tx.find(publishingJobs, { postId: post.id, platform: job.platform, socialAccountId: account.id, status: { $in: DELIVERED } });
+        if (siblings.some(other => other.id !== job.id)) {
+          await tx.update(publishingJobs, { id: job.id }, { status: "cancelled", errorMessage: "This account already received the post." });
           return { job, post: null, account: null };
         }
         try {
-          await assertPublishingEntitlement(post, tx);
+          await assertPublishingEntitlement(post, tx, account.id);
           if (job.platform === "tiktok" && !job.encryptedProviderState && post.tiktokOptions) {
             await getTikTokPostAccount(post.workspaceId, post.brandId, account.id, post.tiktokOptions.mode, tx);
           }
         } catch (error) {
           if (!(error instanceof WorkflowError)) throw error;
-          await tx.update(publishingJobs, { id: job.id }, { status: job.encryptedProviderState ? "uncertain" : "blocked", errorMessage: error.message });
+          await tx.update(publishingJobs, { id: job.id }, { ...(job.encryptedProviderState ? uncertainFields() : { status: "blocked" }), errorMessage: error.message });
           await releasePublishingReservation(post.workspaceId, post.id, tx);
           return { job, post: null, account: null };
         }
         const startedAt = new Date();
-        await tx.update(publishingJobs, { id: job.id, status: job.status }, { status: "processing", attempts: job.encryptedProviderState ? job.attempts : job.attempts + 1, socialAccountId: account.id, startedAt, nextCheckAt: new Date(Date.now() + 60000), errorMessage: null });
+        await tx.update(publishingJobs, { id: job.id, status: job.status }, { status: "processing", attempts: job.encryptedProviderState ? job.attempts : job.attempts + 1, socialAccountId: account.id, accountName: account.accountName, accountHandle: account.handle, destinationKey: `${post.id}:${job.platform}:${account.id}`, startedAt, nextCheckAt: new Date(Date.now() + 60000), errorMessage: null });
         await tx.update(posts, { id: post.id }, { status: "publishing" });
         return { job: { ...job, startedAt }, post, account };
       });
@@ -117,6 +143,8 @@ async function processPublishingJobs(scope: object, deadline: number, limit: num
         if (media.length !== post.mediaIds.length) throw new SocialProviderError("An attached media asset is missing.");
         const orderedMedia = post.mediaIds.map(id => media.find(asset => asset.id === id)!);
         attempted = true;
+        const remoteAccountId = account.platform === "pinterest" ? credentials.boardId : credentials.accountId;
+        if (remoteAccountId && job.remoteAccountId !== remoteAccountId) await db.update(publishingJobs, { id: job.id }, { remoteAccountId });
         const checkpoint = async (state: ProviderState) => {
           const [checkpoint] = await db.update(publishingJobs, { id: job.id, status: "processing", startedAt: job.startedAt }, { encryptedProviderState: encryptSecret(JSON.stringify(state)), nextCheckAt: new Date(Date.now() + 60000) });
           if (!checkpoint) throw new SocialProviderError("Publishing claim was lost. Verify the platform before retrying.", 409, true);
@@ -128,9 +156,13 @@ async function processPublishingJobs(scope: object, deadline: number, limit: num
           const createdState = result.state;
           result = await withWorkerDeadline(deadline - 500, () => publishToCustomerAccount("instagram", credentials, post, orderedMedia, checkpoint, createdState));
         }
-        await db.update(publishingJobs, { id: job.id, status: "processing", startedAt: job.startedAt }, result.status === "completed"
-          ? { status: "completed", externalPostId: result.id, executedAt: new Date(), encryptedProviderState: null, errorMessage: null }
-          : { encryptedProviderState: encryptSecret(JSON.stringify(result.state)),
+        if (result.status === "completed") {
+          const saved = await recordPublication(job, result);
+          await updatePostResult(post.id);
+          if (saved) await finishLink(job.id, deadline, credentials);
+          continue;
+        }
+        await db.update(publishingJobs, { id: job.id, status: "processing", startedAt: job.startedAt }, { encryptedProviderState: encryptSecret(JSON.stringify(result.state)),
             nextCheckAt: new Date(Date.now() + (result.state.inboxDelivered ? 3600000 : 60000)),
             errorMessage: result.state.inboxDelivered ? "social.tiktok.draftAwaiting" : null });
         await updatePostResult(post.id);
@@ -143,7 +175,7 @@ async function processPublishingJobs(scope: object, deadline: number, limit: num
         const message = providerError?.message || "Publishing failed. Check credentials, media, and server logs.";
         console.error("Social publishing failed", { jobId: job.id, platform: job.platform, status: providerError?.status || 500, uncertain });
         await db.transaction(async tx => {
-          const [changed] = await tx.update(publishingJobs, { id: job.id, status: "processing", startedAt: job.startedAt }, { status: uncertain ? "uncertain" : manualPending ? "processing" : retryable ? "retrying" : "failed", errorMessage: message, nextCheckAt: new Date(Date.now() + 60000 * 2 ** Math.min(job.attempts, 5)), ...(!uncertain && !retryable && !manualPending ? { encryptedProviderState: null } : {}) });
+          const [changed] = await tx.update(publishingJobs, { id: job.id, status: "processing", startedAt: job.startedAt }, { ...(uncertain ? uncertainFields() : { status: manualPending ? "processing" : retryable ? "retrying" : "failed" }), errorMessage: message, nextCheckAt: new Date(Date.now() + 60000 * 2 ** Math.min(job.attempts, 5)), ...(!uncertain && !retryable && !manualPending ? { encryptedProviderState: null, destinationKey: null } : {}) });
           if (!changed) return;
           if (!uncertain && !retryable && !manualPending) await releasePublishingReservation(post.workspaceId, post.id, tx);
           if (providerError && [401, 403].includes(providerError.status)) await tx.update(socialAccounts, { id: account.id }, { status: "needs_review", lastError: message });
@@ -152,7 +184,7 @@ async function processPublishingJobs(scope: object, deadline: number, limit: num
             // Provider error details come from third-party APIs and stay verbatim; only our own fallback is translated.
             messageKey: providerError?.message ? "notify.publishFailed.detail" : "notify.publishFailed.generic",
             values: { post: post.title, detail: providerError?.message ?? "" },
-          }, "/app/calendar");
+          }, resultsHref(post.id));
         });
         await updatePostResult(post.id);
       }

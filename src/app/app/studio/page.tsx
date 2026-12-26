@@ -7,7 +7,7 @@ import { ContentStudioClient } from "@/components/ContentStudioClient";
 import { getWorkspacePublishing } from "@/lib/workspace-publishing";
 import { videoGenerationAvailable } from "@/lib/media-generation";
 import { db } from "@/db";
-import { posts } from "@/db/schema";
+import { posts, socialAccounts } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,8 @@ export default async function AIContentStudioPage() {
   }
 
   // A media generation keeps running when the page is reloaded or left: the Studio picks it up again and finishes it.
-  const [{ isTeamWorkspace }, videoGeneration, [pending]] = await Promise.all([getWorkspacePublishing(ctx.workspace.id), videoGenerationAvailable(ctx.workspace.id),
+  const [{ isTeamWorkspace }, videoGeneration, accounts, [pending]] = await Promise.all([getWorkspacePublishing(ctx.workspace.id), videoGenerationAvailable(ctx.workspace.id),
+    db.find(socialAccounts, { workspaceId: ctx.workspace.id, status: "connected" }, { sort: { id: 1 } }),
     db.find(posts, { workspaceId: ctx.workspace.id, status: "waiting_media", mediaDraft: true, automaticMediaId: { $ne: null } }, { sort: { id: -1 }, limit: 1 })]);
   return (
     <div className="space-y-6">
@@ -37,6 +38,7 @@ export default async function AIContentStudioPage() {
         key={`${ctx.workspace.id}-${isTeamWorkspace}`}
         isTeamWorkspace={isTeamWorkspace}
         memberRole={ctx.memberRole}
+        accounts={accounts.map(({ id, brandId, platform, accountName, handle }) => ({ id, brandId, platform, accountName, handle }))}
         videoGeneration={videoGeneration}
         videoNeedsPaidPlan={ctx.workspace.planSlug === "free"}
         pendingMediaDraft={pending?.automaticMediaId ? { postId: pending.id, assetId: pending.automaticMediaId, title: pending.title } : null}

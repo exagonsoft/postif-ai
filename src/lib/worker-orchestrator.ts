@@ -3,7 +3,7 @@ import { trackPostMetrics } from "./post-metrics";
 import { randomUUID } from "node:crypto";
 import { db } from "@/db";
 import { workerStates } from "@/db/worker-schema";
-import { processDuePosts } from "./publishing-worker";
+import { processDuePosts, reconcilePublications } from "./publishing-worker";
 import { reconcileAutomaticPostMedia } from "./automatic-post-media";
 import { refreshPendingMedia } from "./media-generation";
 import { deliverNotifications } from "./notification-service";
@@ -44,6 +44,7 @@ export async function runWorkerSweep() {
     { name: "media", budget: 14000, run: options => refreshPendingMedia({ ...options, limit: 3 }) },
     { name: "planning", budget: 16000, run: options => runRecurringPlanning({ ...options, limit: 2 }) },
     { name: "analytics", budget: 5000, run: options => syncSocialAnalytics({ ...options, limit: 2 }) },
+    { name: "publication_results", budget: 6000, run: options => reconcilePublications({ deadline: options.deadline, limit: 5 }) },
     { name: "post_metrics", budget: 6000, run: options => trackPostMetrics({ deadline: options.deadline, limit: 5 }) },
     { name: "notifications", budget: 5000, run: options => deliverNotifications({ ...options, limit: 2 }) },
     { name: "billing_reconciliation", budget: 5000, run: options => refreshSubscriptionAllowances({ ...options, limit: 1, reconcile: true }) },

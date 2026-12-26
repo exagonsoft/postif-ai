@@ -247,6 +247,10 @@ export interface PostsDocument {
   idempotencyKey: string | null;
   deliveryMode?: "immediate" | "scheduled";
   mediaDraft?: boolean;
+  /** Accounts chosen for networks where the brand has several. TikTok keeps its account in tiktokOptions. */
+  accountIds?: number[];
+  /** Hash of the client request that last saved the post, so a repeated request returns it instead of publishing twice. */
+  requestKey?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -257,7 +261,7 @@ export const posts = defineCollection<PostsDocument>("posts", {
   unique: ["id"],
   indexes: [{"workspaceId":1},{"status":1},{"workspaceId":1,"status":1,"createdAt":-1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"},{"target":"brands","field":"brandId","onDelete":"cascade"}],
-  validator: {"bsonType":"object","required":["id","workspaceId","brandId","campaignId","title","topic","baseContent","contentType","tone","status","scheduledAt","publishedAt","timezone","platforms","variants","mediaIds","createdByAgent","approvalNote","requiresApproval","approvedAt","approvedBy","notifyOnPublish","automaticMedia","automaticMediaId","idempotencyKey","createdAt","updatedAt"],"properties":{"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double"]},"campaignId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"topic":{"bsonType":"string"},"baseContent":{"bsonType":"string"},"contentType":{"bsonType":"string"},"tone":{"bsonType":"string"},"status":{"bsonType":"string"},"scheduledAt":{"bsonType":["date","null"]},"publishedAt":{"bsonType":["date","null"]},"timezone":{"bsonType":"string"},"platforms":{"bsonType":"array"},"variants":{"bsonType":"object"},"mediaIds":{"bsonType":"array"},"createdByAgent":{"bsonType":"bool"},"approvalNote":{"bsonType":["string","null"]},"requiresApproval":{"bsonType":"bool"},"approvedAt":{"bsonType":["date","null"]},"approvedBy":{"bsonType":["int","long","double","null"]},"notifyOnPublish":{"bsonType":"bool"},"automaticMedia":{"bsonType":["object","null"]},"automaticMediaId":{"bsonType":["int","long","double","null"]},"idempotencyKey":{"bsonType":["string","null"]},"createdAt":{"bsonType":"date"},"updatedAt":{"bsonType":"date"}}},
+  validator: {"bsonType":"object","required":["id","workspaceId","brandId","campaignId","title","topic","baseContent","contentType","tone","status","scheduledAt","publishedAt","timezone","platforms","variants","mediaIds","createdByAgent","approvalNote","requiresApproval","approvedAt","approvedBy","notifyOnPublish","automaticMedia","automaticMediaId","idempotencyKey","createdAt","updatedAt"],"properties":{"accountIds":{"bsonType":"array"},"requestKey":{"bsonType":["string","null"]},"id":{"bsonType":["int","long","double"]},"workspaceId":{"bsonType":["int","long","double"]},"brandId":{"bsonType":["int","long","double"]},"campaignId":{"bsonType":["int","long","double","null"]},"title":{"bsonType":"string"},"topic":{"bsonType":"string"},"baseContent":{"bsonType":"string"},"contentType":{"bsonType":"string"},"tone":{"bsonType":"string"},"status":{"bsonType":"string"},"scheduledAt":{"bsonType":["date","null"]},"publishedAt":{"bsonType":["date","null"]},"timezone":{"bsonType":"string"},"platforms":{"bsonType":"array"},"variants":{"bsonType":"object"},"mediaIds":{"bsonType":"array"},"createdByAgent":{"bsonType":"bool"},"approvalNote":{"bsonType":["string","null"]},"requiresApproval":{"bsonType":"bool"},"approvedAt":{"bsonType":["date","null"]},"approvedBy":{"bsonType":["int","long","double","null"]},"notifyOnPublish":{"bsonType":"bool"},"automaticMedia":{"bsonType":["object","null"]},"automaticMediaId":{"bsonType":["int","long","double","null"]},"idempotencyKey":{"bsonType":["string","null"]},"createdAt":{"bsonType":"date"},"updatedAt":{"bsonType":"date"}}},
 });
 
 export interface PublishingJobsDocument {
@@ -279,13 +283,30 @@ export interface PublishingJobsDocument {
   startedAt?: Date | null;
   nextCheckAt?: Date | null;
   deliveryMode?: "immediate" | "scheduled";
+  /** Account as it was when the post was sent: kept if the connection is renamed or removed. */
+  accountName?: string | null;
+  accountHandle?: string | null;
+  /** The network's own ID of the account, page, organization, channel or board. */
+  remoteAccountId?: string | null;
+  /** Set while this job owns the destination (sending, sent or unknown). Unique, so it cannot be sent twice. */
+  destinationKey?: string | null;
+  permalink?: string | null;
+  permalinkStatus?: "available" | "pending" | "unavailable" | null;
+  permalinkReason?: string | null;
+  /** Publication time reported by the network. executedAt is when its confirmation arrived. */
+  remotePublishedAt?: Date | null;
+  /** TikTok publish_id: finds the post ID that TikTok gives later. It is never a post ID or a link. */
+  operationId?: string | null;
+  /** Follow-up of a missing link or of an unknown outcome. */
+  resultChecks?: number;
+  resultCheckAt?: Date | null;
 }
 export const publishingJobs = defineCollection<PublishingJobsDocument>("publishing_jobs", {
   defaults: () => ({ status: "queued", attempts: 0, maxAttempts: 3, executedAt: null, errorMessage: null, externalPostId: null, encryptedProviderState: null, socialAccountId: null, startedAt: null, nextCheckAt: null, createdAt: new Date() }),
   primaryKey: "id",
   autoId: true,
   unique: ["id","idempotencyKey"],
-  indexes: [{"workspaceId":1},{"status":1,"scheduledFor":1},{"status":1,"nextCheckAt":1},{"workspaceId":1,"status":1}],
+  indexes: [{"workspaceId":1},{"status":1,"scheduledFor":1},{"status":1,"nextCheckAt":1},{"workspaceId":1,"status":1},{"postId":1},{"status":1,"permalinkStatus":1,"resultCheckAt":1}],
   references: [{"target":"workspaces","field":"workspaceId","onDelete":"cascade"},{"target":"posts","field":"postId","onDelete":"cascade"},{"target":"social_accounts","field":"socialAccountId","onDelete":"set null"}],
   validator: {
     bsonType: "object",
@@ -300,6 +321,11 @@ export const publishingJobs = defineCollection<PublishingJobsDocument>("publishi
       encryptedProviderState: { bsonType: ["string", "null"] }, socialAccountId: { bsonType: ["int", "long", "double", "null"] },
       startedAt: { bsonType: ["date", "null"] }, nextCheckAt: { bsonType: ["date", "null"] },
       deliveryMode: { enum: ["immediate", "scheduled"] },
+      accountName: { bsonType: ["string", "null"] }, accountHandle: { bsonType: ["string", "null"] }, remoteAccountId: { bsonType: ["string", "null"] },
+      destinationKey: { bsonType: ["string", "null"] }, permalink: { bsonType: ["string", "null"] },
+      permalinkStatus: { enum: ["available", "pending", "unavailable", null] }, permalinkReason: { bsonType: ["string", "null"] },
+      remotePublishedAt: { bsonType: ["date", "null"] }, operationId: { bsonType: ["string", "null"] },
+      resultChecks: { bsonType: ["int", "long", "double"] }, resultCheckAt: { bsonType: ["date", "null"] },
     },
   },
 });

@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { mkdtemp, writeFile, readFile, unlink, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import sharp from "sharp";
 import { getWorkerDeadline } from "./worker-network";
 import { resolveFfmpegPath } from "./ffmpeg-path";
 
@@ -67,4 +68,13 @@ export async function videoToGif(video: Buffer, options: ConversionOptions = {})
 }
 export function imageToJpeg(image: Buffer, options: ConversionOptions = {}) {
   return convertMedia(image, "jpg", ["-frames:v", "1", "-q:v", "2"], options);
+}
+
+/** Instagram accepts JPEG images; convert unsupported image formats without invoking FFmpeg or writing temp files. */
+export function instagramImageToJpeg(image: Buffer) {
+  return sharp(image, { failOn: "error", limitInputPixels: 100_000_000 })
+    .rotate()
+    .toColourspace("srgb")
+    .jpeg({ quality: 90, mozjpeg: true })
+    .toBuffer();
 }

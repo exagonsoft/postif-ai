@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { mediaAssets } from "@/db/schema";
 import { readMedia, mediaDownloadUrl, MediaStorageError } from "@/lib/media-storage";
 import { verifyPublishingMedia } from "@/lib/publishing-media";
-import { imageToJpeg } from "@/lib/gif-generation";
+import { instagramImageToJpeg } from "@/lib/gif-generation";
 
 export const runtime = "nodejs";
 export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
@@ -19,7 +19,7 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       if (downloadUrl) return new Response(null, { status: 307, headers: { Location: downloadUrl, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" } });
     }
     let bytes = await readMedia(asset);
-    if (format === "jpeg" && asset.mimeType !== "image/jpeg") bytes = await imageToJpeg(bytes);
+    if (format === "jpeg" && asset.mimeType !== "image/jpeg") bytes = await instagramImageToJpeg(bytes);
     return new Response(new Uint8Array(bytes), { headers: { "Content-Type": format === "jpeg" ? "image/jpeg" : asset.mimeType, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
   } catch (error) {
     const storageError = error instanceof MediaStorageError ? error : null;
@@ -35,8 +35,12 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     });
     const safeCode = diagnosticCode && /^[A-Za-z0-9_-]{1,80}$/.test(diagnosticCode) ? diagnosticCode
       : error instanceof Error && /^[A-Za-z0-9_]+$/.test(error.name) ? error.name : "unknown";
+    const safeMessage = error instanceof Error
+      ? error.message.replace(/https?:\/\/\S+/gi, "[URL]").replace(/(?:access_token|Authorization|Bearer)\s*[:=]?\s*[^\s&,]+/gi, "[redacted]").replace(/[\r\n\0-\x1f\x7f]/g, " ").slice(0, 300).trim()
+      : "";
     const reason = storageError ? `${storageError.message}${storageError.diagnosticCode ? ` (${safeCode})` : ""}`
-      : providerStatus ? `Storage request failed (HTTP ${providerStatus}, ${safeCode}).` : `Media processing failed (${safeCode}).`;
+      : providerStatus ? `Storage request failed (HTTP ${providerStatus}, ${safeCode}).`
+        : `Media processing failed (${safeCode})${safeMessage ? `: ${safeMessage}` : "."}`;
     return new Response(`Media unavailable: ${reason}`, { status: 503, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
   }
 }

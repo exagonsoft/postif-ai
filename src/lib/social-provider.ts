@@ -77,6 +77,15 @@ async function request(url: string, credentials: CustomerCredentials, init: Requ
       const action = parsedUrl.pathname.endsWith("/media_publish") ? "media publish"
         : parsedUrl.pathname.endsWith("/media") ? "media container creation"
           : "media container status check";
+      // TEMPORARY: include the signed media URL so production delivery can be inspected from the failed job.
+      let mediaUrl = "";
+      if (action === "media container creation" && typeof init.body === "string") {
+        try {
+          const body: unknown = JSON.parse(init.body);
+          const fields = z.object({ image_url: z.string().url().optional(), video_url: z.string().url().optional() }).safeParse(body);
+          if (fields.success) mediaUrl = fields.data.image_url || fields.data.video_url || "";
+        } catch { /* Omit the diagnostic URL if the request body is not readable JSON. */ }
+      }
       let detail = "";
       try {
         const payload: unknown = JSON.parse(await response.text());
@@ -90,7 +99,8 @@ async function request(url: string, credentials: CustomerCredentials, init: Requ
         }
       } catch { /* Keep the HTTP status when Meta does not return JSON. */ }
       const suffix = detail ? ` — Meta: ${detail}` : " — Meta did not provide a readable error message.";
-      throw new SocialProviderError(`Instagram ${action} failed (HTTP ${response.status})${suffix}`, response.status, response.status >= 500 && !!init.method && init.method !== "GET");
+      const diagnosticUrl = mediaUrl ? ` Media URL (temporary diagnostic): ${mediaUrl}` : "";
+      throw new SocialProviderError(`Instagram ${action} failed (HTTP ${response.status})${suffix}${diagnosticUrl}`, response.status, response.status >= 500 && !!init.method && init.method !== "GET");
     }
     throw new SocialProviderError(`Provider returned HTTP ${response.status}. Check account permissions, token expiry, API access, and media requirements.`, response.status, response.status >= 500 && !!init.method && init.method !== "GET");
   }

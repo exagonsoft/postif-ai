@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { mediaAssets } from "@/db/schema";
-import { readMedia, mediaDownloadUrl } from "@/lib/media-storage";
+import { readMedia, mediaDownloadUrl, MediaStorageError } from "@/lib/media-storage";
 import { verifyPublishingMedia } from "@/lib/publishing-media";
 import { imageToJpeg } from "@/lib/gif-generation";
 

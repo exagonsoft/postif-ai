@@ -2,7 +2,6 @@ import { db } from "@/db";
 import { mediaAssets } from "@/db/schema";
 import { readMedia, mediaDownloadUrl, MediaStorageError } from "@/lib/media-storage";
 import { verifyPublishingMedia } from "@/lib/publishing-media";
-import { instagramImageToJpeg } from "@/lib/gif-generation";
 
 export const runtime = "nodejs";
 export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
@@ -13,14 +12,13 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
   const [asset] = await db.find(mediaAssets, { id: Number(id), generationStatus: "ready" });
   if (!asset?.storageKey || !asset.mimeType) return new Response("Not found", { status: 404 });
   try {
-    if (format === "jpeg" && asset.assetType !== "image") return new Response("Invalid media format", { status: 400 });
+    if (format === "jpeg" && (asset.assetType !== "image" || asset.mimeType !== "image/jpeg")) return new Response("A JPEG image is required for this destination.", { status: 415 });
     if (format === "original" || asset.mimeType === "image/jpeg") {
       const downloadUrl = await mediaDownloadUrl(asset);
       if (downloadUrl) return new Response(null, { status: 307, headers: { Location: downloadUrl, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" } });
     }
     let bytes = await readMedia(asset);
-    if (format === "jpeg" && asset.mimeType !== "image/jpeg") bytes = await instagramImageToJpeg(bytes);
-    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": format === "jpeg" ? "image/jpeg" : asset.mimeType, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": asset.mimeType, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
   } catch (error) {
     const storageError = error instanceof MediaStorageError ? error : null;
     const providerCode = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : null;

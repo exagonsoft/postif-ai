@@ -178,7 +178,6 @@ test("Photo Direct Post and inbox use verified signed URLs for each supported im
   const media = [
     { ...video, id: 21, assetType: "image", mimeType: "image/jpeg", storageKey: "workspaces/1/a.jpg" },
     { ...video, id: 22, assetType: "image", mimeType: "image/webp", storageKey: "workspaces/1/b.webp" },
-    { ...video, id: 23, assetType: "image", mimeType: "image/png", storageKey: "workspaces/1/generated.png" },
   ];
   for (const mode of ["direct", "inbox"]) {
     const post = consentedPost(mode, media);
@@ -191,7 +190,7 @@ test("Photo Direct Post and inbox use verified signed URLs for each supported im
       assert.equal(submission.body.media_type, "PHOTO");
       assert.equal(submission.body.post_mode, mode === "direct" ? "DIRECT_POST" : "MEDIA_UPLOAD");
       assert.equal(submission.body.source_info.photo_cover_index, 0);
-      assert.deepEqual(submission.body.source_info.photo_images.map(url => new URL(url).pathname), ["/api/media/tiktok/21", "/api/media/tiktok/22", "/api/media/tiktok/23"]);
+      assert.deepEqual(submission.body.source_info.photo_images.map(url => new URL(url).pathname), ["/api/media/tiktok/21", "/api/media/tiktok/22"]);
     } finally { publishRequests = undefined; }
   }
 });

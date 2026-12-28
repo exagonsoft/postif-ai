@@ -18,6 +18,7 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
   if (!asset?.storageKey || !asset.mimeType || !tiktokMediaKind([asset])) {
     return new Response("Not found", { status: 404 });
   }
+  if (asset.assetType === "image" && !["image/jpeg", "image/webp"].includes(asset.mimeType)) return new Response("TikTok photos must be JPEG or WebP.", { status: 415, headers: { "Cache-Control": "no-store" } });
   try {
     const { bytes, mimeType } = await prepareTikTokMedia(await readMedia(asset), asset.mimeType);
     if (asset.assetType === "image" && bytes.length > TIKTOK_MAX_PHOTO_BYTES) return new Response("Media too large", { status: 413 });

@@ -1,13 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
-import { imageToJpeg } from "./gif-generation";
 
 const lifetimeSeconds = 7200;
 export const TIKTOK_MAX_PHOTO_BYTES = 20_000_000;
 
 export async function prepareTikTokMedia(bytes: Buffer, mimeType: string) {
-  if (mimeType !== "image/png") return { bytes, mimeType };
-  return { bytes: await imageToJpeg(bytes), mimeType: "image/jpeg" };
+  if (!(["image/jpeg", "image/webp"].includes(mimeType))) throw new Error("TikTok photos must be JPEG or WebP.");
+  return { bytes, mimeType };
 }
 
 function signature(workspaceId: number, assetId: number, expires: number) {

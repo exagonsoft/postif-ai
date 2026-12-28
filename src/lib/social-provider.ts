@@ -404,9 +404,9 @@ async function publishTikTok(credentials: CustomerCredentials, post: PostsDocume
   } else {
     for (const asset of media) {
       const source = await tiktokMediaBytes(asset);
-      const photo = await prepareTikTokMedia(source, asset.mimeType!).catch(() => {
-        throw new SocialProviderError("Could not convert the TikTok PNG to JPEG. Attach a JPEG or WebP photo instead.");
-      });
+      let photo: { bytes: Buffer; mimeType: string };
+      try { photo = await prepareTikTokMedia(source, asset.mimeType!); }
+      catch { throw new SocialProviderError("TikTok photo posts require JPEG or WebP images. Choose a compatible image or regenerate it as JPEG."); }
       if (photo.bytes.length > TIKTOK_MAX_PHOTO_BYTES) throw new SocialProviderError("TikTok photos must be no larger than 20 MB each.");
     }
     if (post.title.length > 90 || text.length > 4000) throw new SocialProviderError("TikTok photo titles are limited to 90 and descriptions to 4000 UTF-16 characters.");
@@ -494,7 +494,7 @@ export async function publishToCustomerAccount(platform: SocialPlatform, credent
     if (credentials.accountId?.startsWith("urn:li:person:")) {
       if (!asset) return sendLinkedInMember(post, text, credentials, checkpoint);
       const video = asset.assetType === "video";
-      if (video ? asset.mimeType !== "video/mp4" : !["image/jpeg", "image/png"].includes(asset.mimeType || "")) {
+      if (video ? asset.mimeType !== "video/mp4" : asset.mimeType !== "image/jpeg") {
         throw new SocialProviderError("LinkedIn personal sharing requires a JPEG or PNG image, or an MP4 video.");
       }
       const bytes = await mediaBytes(asset);
@@ -554,6 +554,7 @@ export async function publishToCustomerAccount(platform: SocialPlatform, credent
         return instagramCarousel(credentials, text, media, checkpoint, state);
       }
     }
+    if (platform === "instagram" && asset?.assetType === "image" && asset.mimeType !== "image/jpeg") throw new SocialProviderError("Instagram image posts require a JPEG. Choose a compatible image or regenerate it as JPEG.");
     if (asset?.assetType === "gif") throw new SocialProviderError("Convert the GIF to MP4 before publishing to Instagram or Threads.");
     if (platform === "threads") await assertThreadsPublishingQuota(credentials);
     const base = platform === "instagram" ? instagramBase(credentials) : "https://graph.threads.com/v1.0";

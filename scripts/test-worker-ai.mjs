@@ -624,6 +624,9 @@ test("background images persist a response ID, poll without repeating generation
   assert.equal(calls[0].body.store, true);
   assert.equal(calls[0].body.tools[0].model, "gpt-image-2.6-flare");
   assert.equal(calls[0].body.tools[0].quality, "medium", "an explicit quality keeps the cost per image predictable");
+  assert.equal(calls[0].body.tools[0].output_format, "jpeg");
+  assert.equal(calls[0].body.tools[0].output_compression, 90);
+  assert.equal(calls[0].body.tools[0].background, "opaque");
   assert.equal(calls[0].body.model, "gpt-5.2");
   assert.equal(calls[0].body.max_tool_calls, 1);
   assert.ok(calls.slice(1).every(call => call.url.endsWith("/responses/resp_test_image") && !call.body));
@@ -632,9 +635,9 @@ test("background images persist a response ID, poll without repeating generation
   assert.equal(rows("media_reservations")[0].assetId, asset.id);
   await refreshPendingMedia();
   assert.equal(calls.length, 3);
-  const encoded = Buffer.from("89504e470d0a1a0a0000000000000000", "hex").toString("base64");
+  const encoded = Buffer.from("ffd8ffe000104a46494600010100000100010000", "hex").toString("base64");
   const completed = backgroundImageResult({ id: "resp_done", status: "completed", output: [{ type: "image_generation_call", result: encoded }], usage: { total_tokens: 321 } });
-  assert.equal(completed.bytes.toString("hex"), "89504e470d0a1a0a0000000000000000");
+  assert.equal(completed.bytes.toString("hex"), "ffd8ffe000104a46494600010100000100010000");
   assert.equal(completed.tokens, 321);
 });
 
@@ -650,7 +653,7 @@ for (const mode of ["managed", "byok"]) test(`${mode} background images finish f
   process.env.MEDIA_STORAGE_PROVIDER = "local";
   process.env.MEDIA_STORAGE_DIR = directory;
   try {
-    const image = Buffer.from("89504e470d0a1a0a0000000000000000", "hex");
+    const image = Buffer.from("ffd8ffe000104a46494600010100000100010000", "hex");
     const asset = await queueMedia(1, 3, 7, { prompt: "An image", kind: "image", aspectRatio: "1:1" });
     let calls = 0;
     globalThis.fetch = async (_url, init) => {

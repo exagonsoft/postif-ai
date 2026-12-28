@@ -35,7 +35,7 @@ export async function submitBackgroundImage(params: {
       input: `Generate exactly one image for this supplied creative brief:\n${params.prompt}`,
       tools: [{ type: "image_generation", model: params.model,
         size: params.aspectRatio === "1:1" ? "1024x1024" : params.aspectRatio === "9:16" ? "1024x1536" : "1536x1024",
-        quality: configuredImageQuality(), output_format: params.outputFormat ?? "png", action: "generate" }],
+        quality: configuredImageQuality(), output_format: params.outputFormat ?? "jpeg", output_compression: 90, background: "opaque", action: "generate" }],
       tool_choice: { type: "image_generation" },
       max_tool_calls: 1,
       safety_identifier: createHash("sha256").update(`postif-workspace:${params.workspaceId}`).digest("hex"),

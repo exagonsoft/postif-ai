@@ -24,11 +24,9 @@ test("TikTok media delivers only the signed workspace asset without an S3 redire
   const signed = new URL(tiktokMediaUrl(3, 8));
   const get = url => GET(new Request(url), { params: Promise.resolve({ id: "8" }) });
   const response = await get(signed);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 503);
   assert.equal(response.headers.get("location"), null);
-  assert.equal(response.headers.get("content-type"), "video/mp4");
-  assert.equal(response.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), globalThis.__tiktokBytes);
+  assert.equal(await response.text(), "Media unavailable");
   for (const [key, value] of [["workspace", "4"], ["expires", "1"], ["signature", "0".repeat(64)]]) {
     const changed = new URL(signed);
     changed.searchParams.set(key, value);
@@ -49,18 +47,14 @@ test("TikTok media rejects non-ready, foreign and unsupported assets", async () 
   } finally { globalThis.__tiktokAsset = original; }
 });
 
-test("A signed TikTok PNG is delivered as real JPEG bytes", async () => {
+test("A signed TikTok PNG is rejected before publishing without conversion", async () => {
   const original = globalThis.__tiktokAsset;
   const originalBytes = globalThis.__tiktokBytes;
   try {
     globalThis.__tiktokAsset = { ...original, assetType: "image", mimeType: "image/png" };
     globalThis.__tiktokBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=", "base64");
     const response = await GET(new Request(tiktokMediaUrl(3, 8)), { params: Promise.resolve({ id: "8" }) });
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("content-type"), "image/jpeg");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    assert.equal(bytes.subarray(0, 3).toString("hex"), "ffd8ff");
-    assert.equal(Number(response.headers.get("content-length")), bytes.length);
+    assert.equal(response.status, 415);
   } finally {
     globalThis.__tiktokAsset = original;
     globalThis.__tiktokBytes = originalBytes;

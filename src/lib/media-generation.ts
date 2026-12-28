@@ -90,7 +90,7 @@ export function mediaGenerationReadiness() {
     video: { configured: !!process.env.RUNWAY_API_KEY && (!imageFirstVideo(runwayVideoModel()) || imageFirstReady()), asynchronous: true, byokSupported: false, model: runwayVideoModel(), imageFirst: imageFirstVideo(runwayVideoModel()) },
     gif: { supported: true, available: null, byokSupported: false,
       configuredPath: !!process.env.FFMPEG_PATH, bundledPackage: "ffmpeg-static",
-      validation: "FFMPEG_PATH or the bundled FFmpeg executable is verified in the Next.js runtime before reserving credits; conversion has a hard remaining-deadline timeout." },
+      validation: "FFMPEG_PATH or the bundled FFmpeg executable is verified in the Next.js runtime before reserving credits; GIF encoding has a hard remaining-deadline timeout." },
   };
 }
 export async function checkMediaGeneration(workspaceId: number, brandId: number, kind: "image" | "video" | "gif", duration: 5 | 10 = 5) {
@@ -129,7 +129,8 @@ export async function checkMediaGeneration(workspaceId: number, brandId: number,
   }
 }
 async function saveGeneratedMedia(asset: MediaAssetsDocument, reservation: MediaReservation, bytes: Buffer, tokens = 0) {
-  if (detectMedia(bytes)?.assetType !== asset.assetType) {
+  const detected = detectMedia(bytes);
+  if (detected?.assetType !== asset.assetType || asset.assetType === "image" && detected.mimeType !== "image/jpeg") {
     mediaDiagnostic("storage", { kind: asset.assetType, result: "invalid_format" });
     throw new Error("The generated media format was invalid. Verify provider usage before requesting another generation.");
   }
@@ -408,7 +409,7 @@ export async function refreshPendingMedia({ deadline = Date.now() + 20000, limit
         } else if (asset.assetType === "image") {
           const response = await fetch("https://api.openai.com/v1/images/generations", {
             method: "POST", headers: { Authorization: `Bearer ${payer.key}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ model: reservation.model, prompt: asset.prompt, n: 1, size: asset.aspectRatio === "1:1" ? "1024x1024" : asset.aspectRatio === "9:16" ? "1024x1536" : "1536x1024", quality: configuredImageQuality(), output_format: "png" }),
+            body: JSON.stringify({ model: reservation.model, prompt: asset.prompt, n: 1, size: asset.aspectRatio === "1:1" ? "1024x1024" : asset.aspectRatio === "9:16" ? "1024x1536" : "1536x1024", quality: configuredImageQuality(), output_format: "jpeg", output_compression: 90, background: "opaque" }),
             signal: deadlineSignal(deadline - 3000, 12000),
           });
           if (!response.ok) throw new Error(`Image provider returned HTTP ${response.status}.`);

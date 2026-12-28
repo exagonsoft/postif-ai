@@ -1078,7 +1078,7 @@ test("Unified Instagram publishing uses Facebook Graph, checkpoints carousels an
 test("Unified Instagram publishes single JPEG images and MP4 reels after processing", async () => {
   const credentials = { accessToken: "private-system-user-token", accountId: "1784", instagramLogin: "unified" };
   const post = { workspaceId: 1, title: "Test", baseContent: "caption", variants: {} };
-  for (const [assetType, mimeType] of [["image", "image/png"], ["video", "video/mp4"]]) {
+  for (const [assetType, mimeType] of [["image", "image/jpeg"], ["video", "video/mp4"]]) {
     const asset = { id: 11, workspaceId: 1, assetType, mimeType, storageKey: "stored", generationStatus: "ready" };
     let state;
     let status = "IN_PROGRESS";
@@ -1395,7 +1395,7 @@ test("LinkedIn personal sharing uses self-serve endpoints, media readiness and d
   process.env.LINKEDIN_OAUTH_CLIENT_SECRET = "server-only-managed-secret";
   const credentials = { accessToken: "private-member-token", accountId: "urn:li:person:member", apiVersion: "202611", oauthMode: "managed", expiresAt: new Date(Date.now() + 60000).toISOString() };
   const post = { title: "Test", baseContent: "Test content", variants: {}, workspaceId: 1 };
-  const image = { id: 11, workspaceId: 1, assetType: "image", mimeType: "image/png", storageKey: "stored", generationStatus: "ready" };
+  const image = { id: 11, workspaceId: 1, assetType: "image", mimeType: "image/jpeg", storageKey: "stored", generationStatus: "ready" };
   const video = { ...image, id: 12, assetType: "video", mimeType: "video/mp4" };
   let state, recipeStatus = "PROCESSING", posts = 0, assetKind;
   transport = async (url, init) => {
